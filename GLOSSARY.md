@@ -38,5 +38,6 @@
 
 ## 权限
 
+**沙箱（sandbox）** — 受限 Agent 的 bash 命令在操作系统层被限制可读写路径与网络；文件工具不受它约束，仍由工作区 hook 限制。
 **超级 Agent** — `access="full"`，`bypassPermissions`，不挂 hook。
 **受限 Agent** — `access="workspace"`，`dontAsk` + 工具白名单 + `PreToolUse` 路径 hook。首版 Bash、Task 与插件工具仍可越界，属于已知限制。
