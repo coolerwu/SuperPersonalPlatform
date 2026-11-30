@@ -310,6 +310,17 @@ export type ContextUsage = {
   model?: string;
 } | null;
 
+export type McpLiveServer = {
+  name: string;
+  status: string;
+  error: string;
+};
+
+export type McpLiveStatus = {
+  live: boolean;
+  servers: McpLiveServer[];
+};
+
 export type SessionTurnStatus = {
   turn_id: string | null;
   busy: boolean;

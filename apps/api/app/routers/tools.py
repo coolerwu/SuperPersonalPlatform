@@ -44,6 +44,41 @@ def _tool_out(name: str, descriptions: dict[str, str]) -> ToolOut:
     )
 
 
+@router.get("/mcp-status")
+async def mcp_status(request: Request, agent_id: str = "") -> dict[str, object]:
+    """Live MCP server status from the Agent's active sessions.
+
+    ``live`` is false when the Agent has no cached client; the tools page then
+    falls back to the last init-frame snapshot.
+    """
+    runner = getattr(request.app.state, "runner", None)
+    statuses = None
+    if runner is not None and agent_id:
+        statuses = await runner.mcp_status(agent_id)
+    return {
+        "live": statuses is not None,
+        "servers": [
+            {
+                "name": str(item.get("name") or ""),
+                "status": str(item.get("status") or ""),
+                "error": str(item.get("error") or ""),
+            }
+            for item in (statuses or [])
+        ],
+    }
+
+
+@router.post("/mcp-servers/{server_name}/reconnect")
+async def reconnect_mcp_server(
+    server_name: str, request: Request, agent_id: str = ""
+) -> dict[str, int]:
+    runner = getattr(request.app.state, "runner", None)
+    if runner is None or not agent_id:
+        return {"reconnected": 0}
+    count = await runner.reconnect_mcp_server(agent_id, server_name)
+    return {"reconnected": count}
+
+
 @router.get("", response_model=ToolsOut)
 async def list_tools(request: Request, agent_id: str = "") -> ToolsOut:
     """Tools the Agent actually has, straight from its latest init frame."""

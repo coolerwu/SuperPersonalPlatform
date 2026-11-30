@@ -30,6 +30,7 @@ import type {
   MapsConfig,
   MarketProbe,
   MarketStatus,
+  McpLiveStatus,
   MemoryDocument,
   AgentAutoMemory,
   Provider,
@@ -443,6 +444,15 @@ export const api = {
     }),
   listTools: (agentId: string) =>
     request<ToolsCatalog>(`/api/tools?agent_id=${encodeURIComponent(agentId)}`),
+  getMcpStatus: (agentId: string) =>
+    request<McpLiveStatus>(
+      `/api/tools/mcp-status?agent_id=${encodeURIComponent(agentId)}`,
+    ),
+  reconnectMcpServer: (agentId: string, serverName: string) =>
+    request<{ reconnected: number }>(
+      `/api/tools/mcp-servers/${encodeURIComponent(serverName)}/reconnect?agent_id=${encodeURIComponent(agentId)}`,
+      { method: "POST" },
+    ),
   listPlugins: () => request<PluginsCatalog>("/api/plugins"),
   addPluginMarketplace: () =>
     request<PluginsCatalog>("/api/plugins/marketplace", { method: "POST" }),

@@ -1299,6 +1299,57 @@ class ClaudeTurnRunner:
             )
             return False
 
+    def _agent_clients(self, agent_id: str) -> list[_CachedClient]:
+        return [
+            cached
+            for (cached_agent, _session), cached in self._clients.items()
+            if cached_agent == agent_id
+        ]
+
+    async def mcp_status(self, agent_id: str) -> list[dict[str, Any]] | None:
+        """Live MCP server status from the Agent's freshest cached client."""
+        clients = self._agent_clients(agent_id)
+        if not clients:
+            return None
+        freshest = max(clients, key=lambda cached: cached.last_used)
+        try:
+            status = await asyncio.wait_for(
+                freshest.client.get_mcp_status(), timeout=5
+            )
+        except Exception:
+            logger.warning("mcp status failed agent=%s", agent_id, exc_info=True)
+            return None
+        servers = status.get("mcpServers") if isinstance(status, dict) else None
+        if not isinstance(servers, list):
+            return []
+        return [dict(item) for item in servers if isinstance(item, dict)]
+
+    async def reconnect_mcp_server(self, agent_id: str, server_name: str) -> int:
+        """Retry a failed MCP server on every cached client of the Agent."""
+        clients = self._agent_clients(agent_id)
+        if not clients:
+            return 0
+
+        async def reconnect_one(cached: _CachedClient) -> bool:
+            await asyncio.wait_for(
+                cached.client.reconnect_mcp_server(server_name), timeout=30
+            )
+            return True
+
+        results = await asyncio.gather(
+            *(reconnect_one(cached) for cached in clients),
+            return_exceptions=True,
+        )
+        for result in results:
+            if isinstance(result, BaseException):
+                logger.warning(
+                    "reconnect mcp failed agent=%s server=%s: %s",
+                    agent_id,
+                    server_name,
+                    result,
+                )
+        return sum(1 for result in results if result is True)
+
     async def context_usage(
         self, session_id: str, agent_id: str
     ) -> dict[str, Any] | None:

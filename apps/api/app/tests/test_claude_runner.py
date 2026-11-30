@@ -53,6 +53,7 @@ class FakeClient:
         self.connected = False
         self.disconnected = False
         self.stopped_tasks: list[str] = []
+        self.reconnected_servers: list[str] = []
         self.queried = asyncio.Event()
 
     async def connect(self):
@@ -86,6 +87,12 @@ class FakeClient:
 
     async def get_context_usage(self):
         return {"percentage": 42, "totalTokens": 100, "maxTokens": 200}
+
+    async def get_mcp_status(self):
+        return {"mcpServers": [{"name": "platform_tools", "status": "connected"}]}
+
+    async def reconnect_mcp_server(self, server_name):
+        self.reconnected_servers.append(server_name)
 
 
 class HangingClient(FakeClient):
@@ -600,6 +607,39 @@ async def test_context_usage_requires_a_cached_client(tmp_path):
     usage = await runner.context_usage(SESSION_ID, "default")
     assert usage == {"percentage": 42, "totalTokens": 100, "maxTokens": 200}
     assert await runner.context_usage(SESSION_ID, "other-agent") is None
+
+
+@pytest.mark.asyncio
+async def test_mcp_status_reads_freshest_cached_client(tmp_path):
+    await init_db()
+    client = FakeClient([ResultMessage()])
+    runner = ClaudeTurnRunner(
+        store=FakeStore(make_agent()),
+        home=tmp_path,
+        client_factory=lambda options: client,
+    )
+    assert await runner.mcp_status("default") is None
+
+    await runner.run(make_turn(), TurnStream())
+    servers = await runner.mcp_status("default")
+    assert servers == [{"name": "platform_tools", "status": "connected"}]
+    assert await runner.mcp_status("other-agent") is None
+
+
+@pytest.mark.asyncio
+async def test_reconnect_mcp_server_reaches_cached_clients(tmp_path):
+    await init_db()
+    client = FakeClient([ResultMessage()])
+    runner = ClaudeTurnRunner(
+        store=FakeStore(make_agent()),
+        home=tmp_path,
+        client_factory=lambda options: client,
+    )
+    assert await runner.reconnect_mcp_server("default", "amap") == 0
+
+    await runner.run(make_turn(), TurnStream())
+    assert await runner.reconnect_mcp_server("default", "amap") == 1
+    assert client.reconnected_servers == ["amap"]
 
 
 @pytest.mark.asyncio
