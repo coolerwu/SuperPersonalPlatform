@@ -22,7 +22,7 @@
 - Agent 状态：`active` 正常接收网页/渠道/定时；`paused` 与 `archived` 都拒绝网页新消息（409）、暂停该 Agent 的渠道轮询（保留 cursor）并跳过定时任务；非 active Agent 的渠道仍可在渠道页查看、编辑和删除；配置页把状态改回 `active` 即恢复（archived 也在 `GET /api/agents` 列表中），微信轮询随状态变更自动重启。
 - Agent 权限档位：`agents[].access` 为 `full`（超级，`bypassPermissions`）或 `workspace`（受限，`dontAsk` + 白名单 + `PreToolUse` hook）；`default` 固定 full，新建 Agent 默认 workspace；hook 把文件工具限制在各自工作区（`..`、绝对越界、符号链接逃逸、本机/内网 WebFetch 都拒绝），Bash、Task 与插件工具在白名单内仍可越界（首版已知限制）；`access` 入 client 配置指纹。受限 Agent 的白名单包含服务器级 `mcp__browser`；浏览器工具自身的 URL/主机校验仍是安全边界。见 ADR-0003。
 - Agent 可选 `max_turns`（单轮最大轮数）；留空沿用 CLI 默认（不限制），设置后作为 SDK 选项下发并进入 client 配置指纹，空闲 client 随配置保存关闭、忙碌会话下一轮重建。
-- 受限 Agent 的 Bash 跑在 OS 沙箱里（`sandbox` 选项：强制入沙箱、`autoAllowBashIfSandboxed`、依赖缺失时失败而非静默降级）；macOS 用 seatbelt，Linux 需 bubblewrap + socat。宿主机缺依赖时记 warning、按原行为运行，装好依赖并重启后自动启用；沙箱只约束 Bash，文件工具仍由工作区 hook 限制。
+- 受限 Agent 的 Bash 跑在 OS 沙箱里（`sandbox` 选项：强制入沙箱、`autoAllowBashIfSandboxed`、依赖缺失时失败而非静默降级）；macOS 用 seatbelt，Linux 需 bubblewrap + socat。宿主机缺依赖时记 warning、按原行为运行，装好依赖并重启后自动启用；沙箱只约束 Bash，文件工具仍由工作区 hook 限制。已验证的行为：写入只允许工作区（区外为只读文件系统），读取不限制（凭据文件由 CLI 拒绝清单另行处理），网络默认阻断（`allowedDomains` 为空，curl 被 `deny network-outbound` 拒绝）。
 
 ### 配置、密钥与数据
 

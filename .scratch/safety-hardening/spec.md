@@ -32,3 +32,14 @@
 - 后端测试：受限 Agent 的越界 bash 被拒绝，工作区内命令可执行；超级 Agent 不受影响。
 - 小样验证记录：Linux（生产同款系统）与 macOS（本地）各跑一次沙箱，记录网络默认行为与结论。
 - 生产上受限 Agent 的常用工作流（git、python、脚本）不被误伤。
+
+## 验证记录（2026-11-30，生产 192.168.1.3，Ubuntu 24.04）
+
+- 依赖与系统前提：安装 `bubblewrap`、`socat`，写入 `/etc/apparmor.d/bwrap`（`userns,` + `flags=(unconfined)`）并 reload；`bwrap --unshare-user --ro-bind / / ... true` 成功。
+- 工作区内写入：`echo ok > sandbox-probe.txt && cat sandbox-probe.txt` → `ok`（正常）。
+- 工作区外写入：`echo probe > ~/sandbox-outside.txt` → `Exit code 1: Read-only file system`（沙箱拒绝，符合预期）。
+- 工作区外读取：`cat /etc/hostname` → 成功。沙箱只限制写入与网络，读取不限制；凭据类文件由 CLI 的拒绝清单另行处理（本次因 Agent 指令拒绝执行，未实测）。
+- 网络：`curl https://example.com` → `Exit code 56 / 000`，沙箱报告 `deny network-outbound example.com:443 (user denied)`。
+- 结论：网络默认阻断（`allowedDomains` 为空），维持不配白名单；受限 Agent 的 Bash 不能外发数据，符合加固目的。若后续出现真实联网需求，再按域名白名单评估。
+- macOS 本地因无模型密钥未跑端到端，seatbelt 路径由单测与平台探测覆盖；如需可另行验证。
+

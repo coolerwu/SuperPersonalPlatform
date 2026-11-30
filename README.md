@@ -154,7 +154,7 @@ printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile bwrap /usr/bin/bwra
 sudo systemctl reload apparmor
 ```
 
-沙箱只约束受限 Agent 的 Bash，文件工具仍由工作区 hook 限制；沙箱内命令不能自行绕过。
+沙箱只约束受限 Agent 的 Bash，文件工具仍由工作区 hook 限制；沙箱内命令不能自行绕过。已验证：工作区外写入被拒绝（只读文件系统）、工作区内正常；读取不受沙箱限制（凭据类文件由 CLI 拒绝清单处理）；网络默认阻断，`curl` 会收到 `deny network-outbound`。受限 Agent 因此无法在 Bash 里 `git pull` / `pip install`，需要联网时用 `WebSearch`/`WebFetch` 或后续配置域名白名单。
 
 ### 回滚与重建
 
