@@ -7,6 +7,7 @@ export type Agent = {
   model: string;
   status: string;
   access: "full" | "workspace";
+  max_turns?: number | null;
   auto_memory: boolean;
   created_at: string;
   updated_at: string;
@@ -25,6 +26,7 @@ export type AgentSavePayload = {
   instructions: string;
   provider_id: string;
   access: "full" | "workspace";
+  max_turns?: number | null;
   auto_memory: boolean;
   status?: "active" | "paused";
 };

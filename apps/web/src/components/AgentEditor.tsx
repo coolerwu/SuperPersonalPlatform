@@ -17,6 +17,7 @@ export function AgentEditor({ agent, providers, saving, workspaceRoot, onSave }:
   const [providerId, setProviderId] = useState("");
   const [autoMemory, setAutoMemory] = useState(true);
   const [access, setAccess] = useState<"full" | "workspace">("full");
+  const [maxTurns, setMaxTurns] = useState("");
   const [status, setStatus] = useState<string>("active");
   const [error, setError] = useState("");
 
@@ -26,9 +27,10 @@ export function AgentEditor({ agent, providers, saving, workspaceRoot, onSave }:
     setProviderId(agent?.provider_id ?? providers[0]?.id ?? "");
     setAutoMemory(agent?.auto_memory ?? true);
     setAccess(agent?.access ?? "full");
+    setMaxTurns(agent?.max_turns ? String(agent.max_turns) : "");
     setStatus(agent?.status ?? "active");
     setError("");
-  }, [agent?.id, agent?.name, agent?.instructions, agent?.provider_id, agent?.access, agent?.auto_memory, agent?.status, providers]);
+  }, [agent?.id, agent?.name, agent?.instructions, agent?.provider_id, agent?.access, agent?.max_turns, agent?.auto_memory, agent?.status, providers]);
 
   if (!agent) {
     return <div className="empty-note">选择一个 Agent 后编辑。</div>;
@@ -38,12 +40,19 @@ export function AgentEditor({ agent, providers, saving, workspaceRoot, onSave }:
     event.preventDefault();
     if (!name.trim() || saving) return;
     setError("");
+    const trimmedTurns = maxTurns.trim();
+    const parsedTurns = trimmedTurns ? Number(trimmedTurns) : null;
+    if (parsedTurns !== null && (!Number.isInteger(parsedTurns) || parsedTurns < 1)) {
+      setError("单轮最大轮数需要是大于 0 的整数，或留空表示不限制。");
+      return;
+    }
     try {
       await onSave({
         name: name.trim(),
         instructions,
         provider_id: providerId,
         access,
+        max_turns: parsedTurns,
         auto_memory: autoMemory,
         ...(status === "active" || status === "paused" ? { status } : {}),
       });
@@ -106,6 +115,20 @@ export function AgentEditor({ agent, providers, saving, workspaceRoot, onSave }:
           </small>
         </span>
       </label>
+
+      <label className="field-label" htmlFor="agent-max-turns">单轮最大轮数</label>
+      <input
+        id="agent-max-turns"
+        type="number"
+        min={1}
+        step={1}
+        value={maxTurns}
+        onChange={(event) => setMaxTurns(event.target.value)}
+        placeholder="留空表示不限制"
+      />
+      <div className="hint">
+        一个 turn 里模型最多来回多少步工具调用；留空沿用默认（不限制），长任务不会被截断。
+      </div>
 
       <label className="field-label" htmlFor="agent-instructions">Instructions</label>
       <textarea

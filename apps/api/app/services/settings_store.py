@@ -67,6 +67,9 @@ class AgentSection(BaseModel):
     # the Agent with dontAsk and a PreToolUse guard that confines file tools
     # to its own workspace. Missing values from older settings mean "full".
     access: Literal["full", "workspace"] = "full"
+    # Optional per-turn cap on model round trips; None keeps the CLI default
+    # (no cap) so long-running tasks are not cut short.
+    max_turns: int | None = Field(default=None, ge=1)
     provider: ProviderSection = Field(default_factory=ProviderSection)
     # Kept for the existing Agent API/UI. The SDK manages auto memory itself,
     # so the runtime does not consult this flag.

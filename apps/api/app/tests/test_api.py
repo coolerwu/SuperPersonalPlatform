@@ -64,6 +64,24 @@ def test_new_agent_defaults_to_workspace_access(client) -> None:
     assert restricted.json()["access"] == "workspace"
 
 
+def test_agent_max_turns_round_trip(client) -> None:
+    created = client.post("/api/agents", json={"name": "Capped", "max_turns": 12})
+    assert created.status_code == 201
+    assert created.json()["max_turns"] == 12
+
+    updated = client.put(
+        f"/api/agents/{created.json()['id']}", json={"max_turns": 30}
+    )
+    assert updated.status_code == 200
+    assert updated.json()["max_turns"] == 30
+
+    cleared = client.put(
+        f"/api/agents/{created.json()['id']}", json={"max_turns": None}
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["max_turns"] is None
+
+
 def test_default_agent_keeps_full_access(client) -> None:
     response = client.put("/api/agents/default", json={"access": "workspace"})
     assert response.status_code == 400

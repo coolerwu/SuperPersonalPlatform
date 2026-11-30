@@ -21,6 +21,7 @@
 - 重启恢复：`running_sessions` 租约 + `resume`（只恢复 `has_turn=1` 的 turn 租约，`has_turn=0` 的任务保留行不触发 resume）；恢复提示要求先检查状态、继续原任务、不重复已完成步骤；没有 transcript 的租约删除，但渠道空投递行填入「服务重启时这条消息尚未开始处理，请重新发送」并交由启动补发，网页来源没有投递行时写 warning 日志；暂停/归档 Agent 的租约保留。部署重启依赖 systemd `KillMode=mixed`（SIGTERM 只发给 uvicorn）和 uvicorn `--timeout-graceful-shutdown 10`，让应用先取消 turn 并保留租约；若 CLI 仍被信号杀死（exit 143/137），runner 也按中断保留租约。前端断线探活发现会话仍 busy 时会重新挂到当前 turn。
 - Agent 状态：`active` 正常接收网页/渠道/定时；`paused` 与 `archived` 都拒绝网页新消息（409）、暂停该 Agent 的渠道轮询（保留 cursor）并跳过定时任务；非 active Agent 的渠道仍可在渠道页查看、编辑和删除；配置页把状态改回 `active` 即恢复（archived 也在 `GET /api/agents` 列表中），微信轮询随状态变更自动重启。
 - Agent 权限档位：`agents[].access` 为 `full`（超级，`bypassPermissions`）或 `workspace`（受限，`dontAsk` + 白名单 + `PreToolUse` hook）；`default` 固定 full，新建 Agent 默认 workspace；hook 把文件工具限制在各自工作区（`..`、绝对越界、符号链接逃逸、本机/内网 WebFetch 都拒绝），Bash、Task 与插件工具在白名单内仍可越界（首版已知限制）；`access` 入 client 配置指纹。受限 Agent 的白名单包含服务器级 `mcp__browser`；浏览器工具自身的 URL/主机校验仍是安全边界。见 ADR-0003。
+- Agent 可选 `max_turns`（单轮最大轮数）；留空沿用 CLI 默认（不限制），设置后作为 SDK 选项下发并进入 client 配置指纹，空闲 client 随配置保存关闭、忙碌会话下一轮重建。
 
 ### 配置、密钥与数据
 
@@ -35,6 +36,7 @@
 - 网页提交校验 Agent 为 active 且 session 属于该 Agent。SSE 事件除 `assistant_delta` / `reasoning_delta` / `tool_call`（带 tool_use id）/ `turn_end` 外，还包括子 Agent 的 `subagent_text` / `subagent_tool_call` 和后台任务的 `task_started` / `task_progress` / `task_updated` / `task_notification`；子 Agent 只实时显示；后台任务由会话级任务区展示并可在刷新/重连后恢复，历史只重建主链的 thinking/tool_use。
 - 同进程刷新会在数秒内通过 `current_turn_id` 重放当前轮缓冲；SSE 断线按事件序号自动续传，进程重启才丢失，历史从 transcript 重建。运行中排队的追问按提交顺序显示「排队中 N/M」，可通过 `POST /api/sessions/{uuid}/turns/{turn_id}/cancel` 单独撤回；`/stop` 仍一次取消当前与全部排队。
 - turn 进入终态（完成/失败/取消）后按 turn id 清理未被历史内容匹配上的乐观用户行，避免上下文压缩后历史从压缩摘要开始、内容匹配失效时该行残留在回答下面；断线期间错过 `turn_end` 的轮次在重连探活确认结束后同样清理。SSE 事件带递增 id，`GET /api/sessions/{uuid}/stream?turn_id=...&after=N` 从下标 N（含）开始回放；客户端断线先查 `GET /api/sessions/{uuid}/turn?turn_id=...` 判断该轮是否仍可订阅，再按序号重连。
+- 每条出站 prompt 以字典消息发送、带平台生成的 uuid 和 `origin=human`；`turn_end` 只由 `user_message_uuid(s)` 命中该 uuid 的 result 触发，注入轮或内部结果不结束当前轮；未归属的 result（旧 CLI、本地命令）回退到 origin 判断（None/human 视为本轮）。prompt 被吸收进注入轮时，其 result 仍凭 uuid 归属。
 - 停止时前端冻结当前实时内容，历史已落盘则收敛为历史行，否则显示「已停止」行。切走会话或页面不可见时轮次完成/失败会在侧栏记未读点并在标签标题显示计数（仅内存）。侧栏会话行提供重命名弹窗，调用现有 rename 接口。
 - 命令面板：`GET /api/chat/slash-commands?agent_id=...` 返回 Claude Code init frame 的 `slash_commands`（排除终端绑定与平台重名项）；平台只处理自己实现的五个命令，其余裸命令只有出现在该列表里才作为普通消息转发给 Agent，未知命令回复当前可用列表。
 - 附件：保存到 `workspaces/<agent_id>/uploads/`，单文件 10 MB；图片浏览器端缩到最长边 1600 px；消息里写文件名、相对工作区路径（`uploads/<name>`）和字节数，Agent 用文件工具按 SDK cwd 解析；旧 transcript 的 `/uploads/<name>` 兼容解析。

@@ -35,7 +35,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, AsyncIterator, Awaitable, Callable
 from urllib.parse import quote
 
 from app.config import settings as app_settings
@@ -55,6 +55,7 @@ from app.services.sdk_events import (
     TurnOutcome,
     origin_kind,
     outcome_from_result,
+    result_for_prompt,
     subagent_message_events,
     task_event,
 )
@@ -211,6 +212,7 @@ def _config_fingerprint(
         {
             "instructions": agent.instructions or "",
             "access": getattr(agent, "access", "full"),
+            "max_turns": getattr(agent, "max_turns", None),
             "base_url": provider.base_url,
             "model": provider.model,
             "api_key": provider.api_key,
@@ -249,6 +251,26 @@ class Turn:
     source: str = "manual"
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     delivery: DeliveryRequest | None = None
+
+
+async def _prompt_stream(
+    prompt: str, prompt_uuid: str
+) -> AsyncIterator[dict[str, Any]]:
+    """Send one prompt as a uuid-stamped message.
+
+    The top-level ``uuid`` lets the CLI attribute its result to this turn even
+    when the prompt is absorbed into a turn an injected message started. The
+    ``origin`` stamp is the only kind an SDK host may assert; it also keeps the
+    CLI's echo of our own prompt from being read as injected content. A fresh
+    uuid per turn matters: the CLI skips a uuid it has already seen.
+    """
+    yield {
+        "type": "user",
+        "message": {"role": "user", "content": prompt},
+        "parent_tool_use_id": None,
+        "uuid": prompt_uuid,
+        "origin": {"kind": "human"},
+    }
 
 
 def _delivery_content(
@@ -505,6 +527,10 @@ class ClaudeTurnRunner:
                     "cli[%s] %s", turn.session_id, _redact_cli_line(line)
                 ),
             }
+            # Optional runaway protection; unset keeps the CLI's own default
+            # (no cap), which long platform tasks rely on.
+            if getattr(agent, "max_turns", None):
+                kwargs["max_turns"] = int(agent.max_turns)
             tool_context = SkillToolContext(
                 api_key=agent.provider.api_key,
                 base_url=agent.provider.base_url,
@@ -874,7 +900,8 @@ class ClaudeTurnRunner:
                         status="cancelled", output="".join(text_parts)
                     )
                     return outcome
-                await client.query(prompt)
+                prompt_uuid = uuid.uuid4().hex
+                await client.query(_prompt_stream(prompt, prompt_uuid))
                 self._query_sent.add(key)
                 if key in self._cancel_requested:
                     # /stop arrived while the prompt was being written; the
@@ -935,11 +962,37 @@ class ClaudeTurnRunner:
                         self._capture_init(turn.agent_id, message)
                         continue
 
+                    if type(message).__name__ == "ResultMessage":
+                        # A result can belong to an injected turn, or to a
+                        # turn that absorbed our prompt while it was running.
+                        # The prompt uuid is authoritative; only an
+                        # unattributed result (older CLI, local command)
+                        # falls back to the origin guess.
+                        matched = result_for_prompt(message, prompt_uuid)
+                        if matched is None:
+                            matched = origin_kind(message) in (None, "human")
+                        if not matched:
+                            injected = False
+                            continue
+                        injected = False
+                        outcome = outcome_from_result(
+                            message, fallback_text="".join(text_parts)
+                        )
+                        result_received = True
+                        # The CLI exits after an error result, so a cached
+                        # client would only fail again on the next turn.
+                        if outcome.status != "completed":
+                            evict = True
+                        # Stop here: this turn's SSE stream closes with
+                        # turn_end. Any background-task frames that arrive
+                        # later stay in the client's message buffer and are
+                        # published by the next turn that reads it; eviction
+                        # before then drops them.
+                        break
+
                     if injected:
                         # Injected turns (task notifications, peer messages,
                         # ...) must not leak their text into this turn.
-                        if type(message).__name__ == "ResultMessage":
-                            injected = False
                         continue
 
                     parent_id = getattr(message, "parent_tool_use_id", None)
@@ -1002,30 +1055,6 @@ class ClaudeTurnRunner:
                                     mapped["artifact"] = artifact
                             stream.publish(mapped)
                         continue
-                    # SystemMessage also carries .subtype; match the class name so
-                    # the init frame is not mistaken for a result.
-                    if type(message).__name__ != "ResultMessage":
-                        continue
-                    # Background task notifications can surface as result
-                    # messages too; keep draining until this turn's own result.
-                    kind = origin_kind(message)
-                    if kind not in (None, "human"):
-                        injected = False
-                        continue
-                    injected = False
-                    outcome = outcome_from_result(
-                        message, fallback_text="".join(text_parts)
-                    )
-                    result_received = True
-                    # The CLI exits after an error result, so a cached client
-                    # would only fail again on the next turn.
-                    if outcome.status != "completed":
-                        evict = True
-                    # Stop here: this turn's SSE stream closes with turn_end.
-                    # Any background-task frames that arrive later stay in the
-                    # client's message buffer and are published by the next
-                    # turn that reads it; eviction before then drops them.
-                    break
         except TimeoutError:
             outcome = TurnOutcome(
                 status="failed",

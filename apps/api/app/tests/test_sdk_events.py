@@ -4,6 +4,8 @@ from app.services.sdk_events import (
     StreamMapper,
     origin_kind,
     outcome_from_result,
+    result_for_prompt,
+    result_prompt_uuids,
     subagent_message_events,
     task_event,
 )
@@ -325,6 +327,49 @@ def test_origin_kind_reads_dict_and_object():
     )
     assert origin_kind(SimpleNamespace(origin=SimpleNamespace(kind="human"))) == "human"
     assert origin_kind(SimpleNamespace(origin=None)) is None
+
+
+def test_result_prompt_uuids_reads_single_and_list():
+    assert result_prompt_uuids(
+        SimpleNamespace(user_message_uuid="a", user_message_uuids=["a", "b"])
+    ) == ["a", "b"]
+    assert result_prompt_uuids(
+        SimpleNamespace(user_message_uuid="a", user_message_uuids=None)
+    ) == ["a"]
+    assert result_prompt_uuids(
+        SimpleNamespace(user_message_uuid=None, user_message_uuids=[])
+    ) == []
+
+
+def test_result_for_prompt_unattributed_is_none():
+    assert (
+        result_for_prompt(
+            SimpleNamespace(user_message_uuid=None, user_message_uuids=None), "a"
+        )
+        is None
+    )
+    # An empty attribution list falls back to the origin heuristic so a
+    # result for an interrupted turn still ends the turn.
+    assert (
+        result_for_prompt(
+            SimpleNamespace(user_message_uuid=None, user_message_uuids=[]), "a"
+        )
+        is None
+    )
+
+
+def test_result_for_prompt_matches_any_listed_uuid():
+    message = SimpleNamespace(
+        user_message_uuid=None, user_message_uuids=["other", "mine"]
+    )
+    assert result_for_prompt(message, "mine") is True
+    assert result_for_prompt(message, "missing") is False
+    assert (
+        result_for_prompt(
+            SimpleNamespace(user_message_uuid="mine", user_message_uuids=None), "mine"
+        )
+        is True
+    )
 
 
 def test_task_event_started_progress_updated_notification():

@@ -50,6 +50,39 @@ def _field(message: Any, name: str) -> Any:
     return value
 
 
+def result_prompt_uuids(message: Any) -> list[str] | None:
+    """User-message uuids a result says it answered.
+
+    ``None`` means the CLI gave no attribution (an older CLI, a synthetic or a
+    local-command result); an empty list is a real "answered no user message".
+    """
+    single = _field(message, "user_message_uuid")
+    many = _field(message, "user_message_uuids")
+    if single is None and many is None:
+        return None
+    uuids: list[str] = []
+    for candidate in (single, *(many if isinstance(many, list) else [])):
+        if isinstance(candidate, str) and candidate and candidate not in uuids:
+            uuids.append(candidate)
+    return uuids
+
+
+def result_for_prompt(message: Any, prompt_uuid: str) -> bool | None:
+    """Whether a result answered ``prompt_uuid``; ``None`` when unattributed.
+
+    A prompt can be absorbed into a turn an injected message started, so the
+    result's origin says nothing about whether it covers our prompt. The
+    uuid match is authoritative; only unattributed results fall back to the
+    origin heuristic. An empty attribution list (the CLI reports one for an
+    interrupted turn that took in no user message) counts as unattributed so
+    an interrupt cannot leave the turn waiting for a result that never comes.
+    """
+    uuids = result_prompt_uuids(message)
+    if not uuids:
+        return None
+    return prompt_uuid in uuids
+
+
 def _usage(value: Any) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 

@@ -47,6 +47,7 @@ class AgentCreate(BaseModel):
     provider_id: str | None = None
     auto_memory: bool = True
     access: Literal["full", "workspace"] | None = None
+    max_turns: int | None = Field(default=None, ge=1)
 
 
 class AgentUpdate(BaseModel):
@@ -56,6 +57,7 @@ class AgentUpdate(BaseModel):
     status: str | None = None
     auto_memory: bool | None = None
     access: Literal["full", "workspace"] | None = None
+    max_turns: int | None = Field(default=None, ge=1)
 
 
 class AgentOut(BaseModel):
@@ -67,6 +69,7 @@ class AgentOut(BaseModel):
     model: str = ""
     status: str
     access: Literal["full", "workspace"] = "full"
+    max_turns: int | None = None
     auto_memory: bool = True
     created_at: datetime
     updated_at: datetime

@@ -48,6 +48,7 @@ class FakeClient:
         self._messages = list(messages or [])
         self._fail = fail
         self.queries = []
+        self.prompt_messages: list[dict] = []
         self.interrupted = False
         self.connected = False
         self.disconnected = False
@@ -60,7 +61,14 @@ class FakeClient:
         self.disconnected = True
 
     async def query(self, prompt):
-        self.queries.append(prompt)
+        if isinstance(prompt, str):
+            self.queries.append(prompt)
+        else:
+            texts = []
+            async for message in prompt:
+                self.prompt_messages.append(message)
+                texts.append(str(message.get("message", {}).get("content", "")))
+            self.queries.append("".join(texts))
         self.queried.set()
 
     async def receive_messages(self):
@@ -128,8 +136,7 @@ class QueueClient(FakeClient):
             yield message
 
     async def query(self, prompt):
-        self.queries.append(prompt)
-        self.queried.set()
+        await super().query(prompt)
         await self.queue.put(ResultMessage())
 
     async def disconnect(self):
@@ -190,6 +197,8 @@ class ResultMessage:
         api_error_status=None,
         is_error=False,
         origin=None,
+        user_message_uuid=None,
+        user_message_uuids=None,
     ):
         self.subtype = subtype
         self.terminal_reason = terminal_reason
@@ -199,6 +208,8 @@ class ResultMessage:
         self.api_error_status = api_error_status
         self.is_error = is_error
         self.origin = origin
+        self.user_message_uuid = user_message_uuid
+        self.user_message_uuids = user_message_uuids
 
 
 def make_agent(agent_id="default", provider=None):
@@ -464,6 +475,91 @@ async def test_only_human_origin_result_completes_turn(tmp_path):
     assert outcome.status == "completed"
     assert outcome.output == "hello"
     assert client.disconnected is False
+
+
+class UuidAwareClient(FakeClient):
+    """Yields results built from the uuid the runner stamped on its prompt."""
+
+    def __init__(self, build_results):
+        super().__init__()
+        self._build = build_results
+
+    async def receive_messages(self):
+        prompt_uuid = self.prompt_messages[0]["uuid"]
+        for message in self._build(prompt_uuid):
+            yield message
+
+
+@pytest.mark.asyncio
+async def test_uuid_match_wins_over_injected_origin(tmp_path):
+    await init_db()
+    client = UuidAwareClient(
+        lambda uuid: [
+            ResultMessage(
+                result="injected",
+                origin={"kind": "task-notification"},
+                user_message_uuids=["someone-else"],
+            ),
+            # The prompt was absorbed into a turn a background notification
+            # started, so the result keeps the injected origin; the uuid still
+            # proves it answered ours.
+            ResultMessage(
+                result="hello",
+                origin={"kind": "task-notification"},
+                user_message_uuid=uuid,
+                user_message_uuids=["someone-else", uuid],
+            ),
+        ]
+    )
+    runner = ClaudeTurnRunner(
+        store=FakeStore(make_agent()),
+        home=tmp_path,
+        client_factory=lambda options: client,
+    )
+    turn = make_turn(session_id="88888888-8888-8888-8888-888888888888")
+    outcome = await runner.run(turn, TurnStream())
+    assert outcome.status == "completed"
+    assert outcome.output == "hello"
+    sent = client.prompt_messages[0]
+    assert sent["uuid"]
+    assert sent["origin"] == {"kind": "human"}
+
+
+@pytest.mark.asyncio
+async def test_uuid_mismatch_keeps_draining_until_own_result(tmp_path):
+    await init_db()
+    client = UuidAwareClient(
+        lambda uuid: [
+            ResultMessage(result="foreign", user_message_uuid="someone-else"),
+            ResultMessage(result="hello", user_message_uuids=[uuid]),
+        ]
+    )
+    runner = ClaudeTurnRunner(
+        store=FakeStore(make_agent()),
+        home=tmp_path,
+        client_factory=lambda options: client,
+    )
+    turn = make_turn(session_id="99999999-9999-9999-9999-999999999999")
+    outcome = await runner.run(turn, TurnStream())
+    assert outcome.status == "completed"
+    assert outcome.output == "hello"
+
+
+@pytest.mark.asyncio
+async def test_foreign_result_alone_does_not_end_turn(tmp_path):
+    await init_db()
+    client = UuidAwareClient(
+        lambda uuid: [ResultMessage(result="foreign", user_message_uuid="someone-else")]
+    )
+    runner = ClaudeTurnRunner(
+        store=FakeStore(make_agent()),
+        home=tmp_path,
+        client_factory=lambda options: client,
+    )
+    turn = make_turn(session_id="aaaaaaaa-1111-1111-1111-111111111111")
+    outcome = await runner.run(turn, TurnStream())
+    assert outcome.status == "failed"
+    assert outcome.error == "run ended without result"
 
 
 @pytest.mark.asyncio
@@ -1279,6 +1375,44 @@ def test_config_fingerprint_includes_access():
     agent.access = "workspace"
     restricted = claude_runner._config_fingerprint(agent)
     assert full != restricted
+
+
+def test_config_fingerprint_includes_max_turns():
+    agent = make_agent()
+    unlimited = claude_runner._config_fingerprint(agent)
+    agent.max_turns = 25
+    capped = claude_runner._config_fingerprint(agent)
+    assert unlimited != capped
+
+
+@pytest.mark.asyncio
+async def test_max_turns_is_forwarded_to_options(tmp_path):
+    await init_db()
+    captured = []
+    agent = make_agent()
+    agent.max_turns = 7
+    runner = ClaudeTurnRunner(
+        store=FakeStore(agent),
+        home=tmp_path,
+        client_factory=lambda options: captured.append(options)
+        or FakeClient([ResultMessage()]),
+    )
+    await runner.run(make_turn(), TurnStream())
+    assert captured[0].max_turns == 7
+
+
+@pytest.mark.asyncio
+async def test_no_max_turns_leaves_option_unset(tmp_path):
+    await init_db()
+    captured = []
+    runner = ClaudeTurnRunner(
+        store=FakeStore(make_agent()),
+        home=tmp_path,
+        client_factory=lambda options: captured.append(options)
+        or FakeClient([ResultMessage()]),
+    )
+    await runner.run(make_turn(), TurnStream())
+    assert captured[0].max_turns is None
 
 
 @pytest.mark.asyncio

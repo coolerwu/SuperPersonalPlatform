@@ -40,7 +40,13 @@ class FakeClient:
         self.disconnected = True
 
     async def query(self, prompt):
-        self.queries.append(prompt)
+        if isinstance(prompt, str):
+            self.queries.append(prompt)
+        else:
+            texts = []
+            async for message in prompt:
+                texts.append(str(message.get("message", {}).get("content", "")))
+            self.queries.append("".join(texts))
         self.queried.set()
 
     async def receive_messages(self):

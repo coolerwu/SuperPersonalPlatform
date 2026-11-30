@@ -109,6 +109,7 @@ def _agent_out(agent: AgentSection) -> AgentOut:
         model=agent.provider.model,
         status=agent.status,
         access=agent.access,
+        max_turns=agent.max_turns,
         auto_memory=agent.auto_memory,
         created_at=created,
         updated_at=agent.updated_at or created,
@@ -204,6 +205,7 @@ async def create_agent(payload: AgentCreate, request: Request) -> AgentOut:
         instructions=payload.instructions.strip() or DEFAULT_AGENT_INSTRUCTIONS,
         status="active",
         access=payload.access or "workspace",
+        max_turns=payload.max_turns,
         provider=_fallback_provider(snapshot.agents),
         auto_memory=payload.auto_memory,
         created_at=now,
@@ -256,6 +258,9 @@ async def update_agent(
                 detail="default agent must keep full access",
             )
         fields["access"] = access
+    if "max_turns" in data:
+        # Explicit null clears the cap.
+        fields["max_turns"] = data["max_turns"]
     if fields:
         fields["updated_at"] = _now_iso()
         await store.update_agent_fields(agent_id, **fields)
