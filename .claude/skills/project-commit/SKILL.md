@@ -24,6 +24,7 @@ Use this skill to finish changes in `/Users/wulang/Desktop/AI/SuperPersonalPlatf
 5. Run the required checks:
    - `.venv/bin/python -m pytest apps/api/app/tests`
    - `.venv/bin/ruff check apps/api`
+   - `cd apps/web && npm test`
    - `cd apps/web && npm run build` (run `npm install` first when
      `package.json` changed)
    - `apps/web/dist` is committed; include the rebuilt assets in the commit.

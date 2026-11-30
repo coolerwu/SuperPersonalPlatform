@@ -2,6 +2,8 @@
 
 `CLAUDE.md` 的细节部分：聊天接口、SSE 事件与续传、排队/中断/取消、附件与产物、命令面板，以及会话级任务区与会话事件。
 
+- 代码入口：SSE 端点 `apps/api/app/routers/sessions.py`；流事件映射 `apps/api/app/services/sdk_events.py`（`StreamMapper`），由 `services/claude_runner.py` 发布；历史回放 `services/session_catalog.py`；前端实时状态 `apps/web/src/App.tsx`（`applyStreamEvent`），渲染 `components/MessageList.tsx` 与 `components/ChatPanel.tsx`，执行过程的轮次分组规则在 `apps/web/src/runTrace.ts`。
+
 ## 网页聊天
 
 - 接口：`POST /api/chat/messages` → `{session_id, turn_id, accepted}`；SSE `GET /api/sessions/{uuid}/stream?turn_id=...`；历史 `GET /api/sessions/{uuid}/messages?agent_id=...`；中断 `POST /api/sessions/{uuid}/interrupt` 返回 `{interrupted, cancelled_turn_ids}`，网页只丢弃被取消 turn 的占位消息，未被取消的排队追问继续跟随；历史把 `[Request interrupted by user]` 渲染为系统行，`No response requested.` 不显示；命令 `POST /api/chat/commands`（`/new` `/clear` `/stop` `/status` `/help`）。

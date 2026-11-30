@@ -80,6 +80,7 @@ cd apps/web && npm install && npm run dev
 # 测试
 .venv/bin/python -m pytest apps/api/app/tests
 .venv/bin/ruff check apps/api
+cd apps/web && npm test
 cd apps/web && npm run build
 ```
 

@@ -183,6 +183,8 @@ cd ~/SuperPersonalPlatform-v1-deploy && git checkout <commit> && systemctl --use
 
 ```bash
 .venv/bin/python -m pytest apps/api/app/tests
+.venv/bin/ruff check apps/api
+cd apps/web && npm test
 cd apps/web && npm run build
 ```
 

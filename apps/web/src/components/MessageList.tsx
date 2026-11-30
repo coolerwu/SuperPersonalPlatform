@@ -29,22 +29,19 @@ import {
 } from "../messageContent";
 import { ArtifactGrid } from "./ArtifactGrid";
 import { Markdown } from "./Markdown";
+import {
+  displayedRounds,
+  latestToolName,
+  orphanSubagents as findOrphanSubagents,
+  processRounds,
+} from "../runTrace";
+import type { ProcessStep } from "../runTrace";
 
 const SUGGESTIONS = [
   "帮我写一个 Python 脚本",
   "总结这段内容的要点",
   "解释一个技术概念",
 ];
-
-type ProcessStep =
-  | { kind: "thinking"; text: string }
-  | {
-      kind: "tool";
-      name: string;
-      input: Record<string, unknown> | null;
-      id?: string;
-    }
-  | { kind: "round"; label: string };
 
 function commandReplyLabel(command: string): string {
   switch (command) {
@@ -95,58 +92,6 @@ function FileIcon() {
       <path d="M14 3v5h5" />
     </svg>
   );
-}
-
-/** Raw Anthropic blocks from the SDK transcript, merged for display. */
-function roundSteps(
-  blocks: Array<{ type: string; [key: string]: unknown }>,
-): ProcessStep[] {
-  const steps: ProcessStep[] = [];
-  for (const block of blocks) {
-    if (block.type === "thinking") {
-      const text = String(block.thinking ?? "");
-      if (!text.trim()) continue;
-      const last = steps[steps.length - 1];
-      if (last?.kind === "thinking") last.text = `${last.text}\n\n${text}`;
-      else steps.push({ kind: "thinking", text });
-    } else if (block.type === "tool_use") {
-      const input =
-        block.input && typeof block.input === "object"
-          ? (block.input as Record<string, unknown>)
-          : null;
-      steps.push({
-        kind: "tool",
-        name: String(block.name ?? "工具调用"),
-        input,
-        id: typeof block.id === "string" ? block.id : undefined,
-      });
-    }
-  }
-  return steps;
-}
-
-/**
- * Build the run trace grouped by round. A round that issues tools without
- * thinking (a follow-up batch after tool results) gets a "第 N 轮" marker so
- * its tools are not read as part of the round above it.
- */
-function processRounds(
-  rounds: Array<Array<{ type: string; [key: string]: unknown }>>,
-): { steps: ProcessStep[]; roundCount: number } {
-  const steps: ProcessStep[] = [];
-  let roundCount = 0;
-  for (const blocks of rounds) {
-    const inner = roundSteps(blocks);
-    if (inner.length === 0) continue;
-    roundCount += 1;
-    const hasThinking = inner.some((step) => step.kind === "thinking");
-    const hasTool = inner.some((step) => step.kind === "tool");
-    if (roundCount > 1 && hasTool && !hasThinking) {
-      steps.push({ kind: "round", label: `第 ${roundCount} 轮` });
-    }
-    steps.push(...inner);
-  }
-  return { steps, roundCount };
 }
 
 function toolSummary(input: Record<string, unknown> | null): string {
@@ -330,13 +275,7 @@ function LiveProcess({
   const [open, setOpen] = useState(true);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const followRef = useRef(true);
-  const displayRounds = useMemo(
-    () =>
-      rounds.filter(
-        (round) => Boolean(round.reasoning.trim()) || round.tools.length > 0,
-      ),
-    [rounds],
-  );
+  const displayRounds = useMemo(() => displayedRounds(rounds), [rounds]);
   const totalTools = displayRounds.reduce(
     (total, round) => total + round.tools.length,
     0,
@@ -353,13 +292,10 @@ function LiveProcess({
   }, [displayRounds]);
   // Subagents land under the Task tool that spawned them; anything whose tool
   // call was not observed (mid-turn reconnect) still renders at the end.
-  const orphanSubagents = useMemo(() => {
-    const toolIds = new Set<string>();
-    for (const round of displayRounds) {
-      for (const tool of round.tools) toolIds.add(tool.id);
-    }
-    return Object.values(subagents).filter((item) => !toolIds.has(item.parent));
-  }, [displayRounds, subagents]);
+  const orphanList = useMemo(
+    () => findOrphanSubagents(displayRounds, subagents),
+    [displayRounds, subagents],
+  );
   useEffect(() => {
     // Collapse once the answer starts, like the previous run trace.
     if (streamingText) setOpen(false);
@@ -369,7 +305,7 @@ function LiveProcess({
     if (!body || !open || !followRef.current) return;
     body.scrollTop = body.scrollHeight;
   }, [rounds, subagentTextLength, open]);
-  if (displayRounds.length === 0 && orphanSubagents.length === 0) {
+  if (displayRounds.length === 0 && orphanList.length === 0) {
     return null;
   }
   return (
@@ -385,7 +321,7 @@ function LiveProcess({
             ? `${displayRounds.length} 轮${
                 totalTools > 0 ? ` · ${totalTools} 个工具` : ""
               }`
-            : `${orphanSubagents.length} 个子 Agent`}
+            : `${orphanList.length} 个子 Agent`}
         </span>
       </summary>
       <div className="run-trace-steps">
@@ -446,7 +382,7 @@ function LiveProcess({
             </div>
           );
         })}
-        {orphanSubagents.map((subagent) => (
+        {orphanList.map((subagent) => (
           <LiveSubagentTrace
             key={subagent.parent}
             subagent={subagent}
@@ -662,7 +598,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
   );
 });
 
-function StreamingRow({
+export function StreamingRow({
   streamText,
   rounds,
   subagents,
@@ -679,13 +615,7 @@ function StreamingRow({
   agentName: string;
   stopped?: boolean;
 }) {
-  const latestActivity = useMemo(() => {
-    for (let index = rounds.length - 1; index >= 0; index -= 1) {
-      const tools = rounds[index].tools;
-      if (tools.length > 0) return tools[tools.length - 1].name;
-    }
-    return "";
-  }, [rounds]);
+  const latestActivity = useMemo(() => latestToolName(rounds), [rounds]);
   return (
     <div className="message-row assistant">
       <div className="message-bubble assistant streaming" data-quoteable="">
