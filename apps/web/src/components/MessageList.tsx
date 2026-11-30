@@ -12,8 +12,8 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { api } from "../api";
 import type {
   FrozenLive,
+  LiveRound,
   LiveSubagent,
-  LiveToolCall,
   MessageArtifact,
   QueuedInfo,
   SubagentHistory,
@@ -43,7 +43,8 @@ type ProcessStep =
       name: string;
       input: Record<string, unknown> | null;
       id?: string;
-    };
+    }
+  | { kind: "round"; label: string };
 
 function commandReplyLabel(command: string): string {
   switch (command) {
@@ -97,7 +98,9 @@ function FileIcon() {
 }
 
 /** Raw Anthropic blocks from the SDK transcript, merged for display. */
-function processSteps(blocks: TranscriptMessage["blocks"]): ProcessStep[] {
+function roundSteps(
+  blocks: Array<{ type: string; [key: string]: unknown }>,
+): ProcessStep[] {
   const steps: ProcessStep[] = [];
   for (const block of blocks) {
     if (block.type === "thinking") {
@@ -120,6 +123,30 @@ function processSteps(blocks: TranscriptMessage["blocks"]): ProcessStep[] {
     }
   }
   return steps;
+}
+
+/**
+ * Build the run trace grouped by round. A round that issues tools without
+ * thinking (a follow-up batch after tool results) gets a "第 N 轮" marker so
+ * its tools are not read as part of the round above it.
+ */
+function processRounds(
+  rounds: Array<Array<{ type: string; [key: string]: unknown }>>,
+): { steps: ProcessStep[]; roundCount: number } {
+  const steps: ProcessStep[] = [];
+  let roundCount = 0;
+  for (const blocks of rounds) {
+    const inner = roundSteps(blocks);
+    if (inner.length === 0) continue;
+    roundCount += 1;
+    const hasThinking = inner.some((step) => step.kind === "thinking");
+    const hasTool = inner.some((step) => step.kind === "tool");
+    if (roundCount > 1 && hasTool && !hasThinking) {
+      steps.push({ kind: "round", label: `第 ${roundCount} 轮` });
+    }
+    steps.push(...inner);
+  }
+  return { steps, roundCount };
 }
 
 function toolSummary(input: Record<string, unknown> | null): string {
@@ -184,11 +211,13 @@ function SubagentTranscript({
 
 function AssistantProcess({
   steps,
+  roundCount,
   agentId,
   subagents,
   onRequestSubagents,
 }: {
   steps: ProcessStep[];
+  roundCount: number;
   agentId: string;
   subagents?: Record<string, SubagentHistory>;
   onRequestSubagents?: () => void;
@@ -207,12 +236,16 @@ function AssistantProcess({
       <summary>
         <span>执行过程</span>
         <span className="run-trace-count">
-          {steps.length} 步{toolCount > 0 ? ` · ${toolCount} 个工具` : ""}
+          {roundCount} 轮{toolCount > 0 ? ` · ${toolCount} 个工具` : ""}
         </span>
       </summary>
       <div className="run-trace-steps">
         {steps.map((step, index) =>
-          step.kind === "thinking" ? (
+          step.kind === "round" ? (
+            <div className="run-trace-round-label" key={`round-${index}`}>
+              {step.label}
+            </div>
+          ) : step.kind === "thinking" ? (
             <div className="run-trace-reasoning" key={`thinking-${index}`}>
               <div className="run-trace-step-label">思考</div>
               <div className="message-thinking-body">
@@ -244,15 +277,52 @@ function AssistantProcess({
   );
 }
 
+function LiveSubagentTrace({
+  subagent,
+  agentId,
+  parentName,
+}: {
+  subagent: LiveSubagent;
+  agentId: string;
+  parentName?: string;
+}) {
+  return (
+    <div className="run-trace-subagent">
+      <div className="run-trace-subagent-head">
+        <span className="run-trace-step-label">子 Agent</span>
+        <span className="run-trace-tool-label">{parentName ?? "子 Agent"}</span>
+        <span className="run-trace-tool-name">
+          {subagent.tools.length} 个工具
+        </span>
+      </div>
+      {subagent.text && (
+        <div className="run-trace-subagent-text">
+          <Markdown content={subagent.text} agentId={agentId} />
+        </div>
+      )}
+      {subagent.tools.map((tool, index) => (
+        <div
+          className="run-trace-tool nested"
+          key={`${tool.id || tool.name}-${index}`}
+        >
+          <span className="run-trace-tool-dot" aria-hidden="true" />
+          <span className="run-trace-tool-label">{tool.name}</span>
+          {toolSummary(tool.input) && (
+            <span className="run-trace-tool-name">{toolSummary(tool.input)}</span>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function LiveProcess({
-  reasoning,
-  activity,
+  rounds,
   subagents,
   streamingText,
   agentId,
 }: {
-  reasoning: string;
-  activity: LiveToolCall[];
+  rounds: LiveRound[];
   subagents: Record<string, LiveSubagent>;
   streamingText: boolean;
   agentId: string;
@@ -260,14 +330,36 @@ function LiveProcess({
   const [open, setOpen] = useState(true);
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const followRef = useRef(true);
-  const subagentList = Object.values(subagents);
-  const subagentTextLength = subagentList.reduce(
+  const displayRounds = useMemo(
+    () =>
+      rounds.filter(
+        (round) => Boolean(round.reasoning.trim()) || round.tools.length > 0,
+      ),
+    [rounds],
+  );
+  const totalTools = displayRounds.reduce(
+    (total, round) => total + round.tools.length,
+    0,
+  );
+  const subagentTextLength = Object.values(subagents).reduce(
     (total, item) => total + item.text.length,
     0,
   );
-  const totalTools =
-    activity.length +
-    subagentList.reduce((total, item) => total + item.tools.length, 0);
+  const lastThinkingRound = useMemo(() => {
+    for (let index = displayRounds.length - 1; index >= 0; index -= 1) {
+      if (displayRounds[index].reasoning.trim()) return index;
+    }
+    return -1;
+  }, [displayRounds]);
+  // Subagents land under the Task tool that spawned them; anything whose tool
+  // call was not observed (mid-turn reconnect) still renders at the end.
+  const orphanSubagents = useMemo(() => {
+    const toolIds = new Set<string>();
+    for (const round of displayRounds) {
+      for (const tool of round.tools) toolIds.add(tool.id);
+    }
+    return Object.values(subagents).filter((item) => !toolIds.has(item.parent));
+  }, [displayRounds, subagents]);
   useEffect(() => {
     // Collapse once the answer starts, like the previous run trace.
     if (streamingText) setOpen(false);
@@ -276,13 +368,8 @@ function LiveProcess({
     const body = bodyRef.current;
     if (!body || !open || !followRef.current) return;
     body.scrollTop = body.scrollHeight;
-  }, [reasoning, activity.length, subagentTextLength, open]);
-  const hasReasoning = Boolean(reasoning.trim());
-  if (
-    !hasReasoning &&
-    activity.length === 0 &&
-    subagentList.length === 0
-  ) {
+  }, [rounds, subagentTextLength, open]);
+  if (displayRounds.length === 0 && orphanSubagents.length === 0) {
     return null;
   }
   return (
@@ -294,77 +381,78 @@ function LiveProcess({
       <summary>
         <span>执行过程</span>
         <span className="run-trace-count">
-          {totalTools > 0
-            ? `${totalTools} 个工具`
-            : hasReasoning
-              ? "思考"
-              : subagentList.length > 0
-                ? "子 Agent"
-                : "执行过程"}
+          {displayRounds.length > 0
+            ? `${displayRounds.length} 轮${
+                totalTools > 0 ? ` · ${totalTools} 个工具` : ""
+              }`
+            : `${orphanSubagents.length} 个子 Agent`}
         </span>
       </summary>
       <div className="run-trace-steps">
-        {hasReasoning && (
-          <div className="run-trace-reasoning">
-            <div className="run-trace-step-label">思考</div>
-            <div
-              className="message-thinking-body"
-              ref={bodyRef}
-              onScroll={() => {
-                const body = bodyRef.current;
-                if (!body) return;
-                followRef.current =
-                  body.scrollHeight - body.scrollTop - body.clientHeight < 48;
-              }}
-            >
-              <Markdown content={reasoning} agentId={agentId} />
-            </div>
-          </div>
-        )}
-        {activity.map((tool, index) => (
-          <div className="run-trace-tool" key={`${tool.id || tool.name}-${index}`}>
-            <span className="run-trace-tool-dot" aria-hidden="true" />
-            <span className="run-trace-tool-label">{tool.name}</span>
-            {toolSummary(tool.input) && (
-              <span className="run-trace-tool-name">{toolSummary(tool.input)}</span>
-            )}
-          </div>
-        ))}
-        {subagentList.map((subagent) => {
-          const parent = activity.find((tool) => tool.id === subagent.parent);
+        {displayRounds.map((round, roundIndex) => {
+          const hasReasoning = Boolean(round.reasoning.trim());
           return (
-            <div className="run-trace-subagent" key={subagent.parent}>
-              <div className="run-trace-subagent-head">
-                <span className="run-trace-step-label">子 Agent</span>
-                <span className="run-trace-tool-label">
-                  {parent ? parent.name : "子 Agent"}
-                </span>
-                <span className="run-trace-tool-name">
-                  {subagent.tools.length} 个工具
-                </span>
-              </div>
-              {subagent.text && (
-                <div className="run-trace-subagent-text">
-                  <Markdown content={subagent.text} agentId={agentId} />
+            <div className="run-trace-round" key={`round-${roundIndex}`}>
+              {hasReasoning ? (
+                <div className="run-trace-reasoning">
+                  <div className="run-trace-step-label">思考</div>
+                  <div
+                    className="message-thinking-body"
+                    ref={
+                      roundIndex === lastThinkingRound ? bodyRef : undefined
+                    }
+                    onScroll={
+                      roundIndex === lastThinkingRound
+                        ? () => {
+                            const body = bodyRef.current;
+                            if (!body) return;
+                            followRef.current =
+                              body.scrollHeight -
+                                body.scrollTop -
+                                body.clientHeight <
+                              48;
+                          }
+                        : undefined
+                    }
+                  >
+                    <Markdown content={round.reasoning} agentId={agentId} />
+                  </div>
                 </div>
-              )}
-              {subagent.tools.map((tool, index) => (
-                <div
-                  className="run-trace-tool nested"
-                  key={`${tool.id || tool.name}-${index}`}
-                >
-                  <span className="run-trace-tool-dot" aria-hidden="true" />
-                  <span className="run-trace-tool-label">{tool.name}</span>
-                  {toolSummary(tool.input) && (
-                    <span className="run-trace-tool-name">
-                      {toolSummary(tool.input)}
-                    </span>
+              ) : roundIndex > 0 && round.tools.length > 0 ? (
+                <div className="run-trace-round-label">
+                  第 {roundIndex + 1} 轮
+                </div>
+              ) : null}
+              {round.tools.map((tool, index) => (
+                <div key={`${tool.id || tool.name}-${index}`}>
+                  <div className="run-trace-tool">
+                    <span className="run-trace-tool-dot" aria-hidden="true" />
+                    <span className="run-trace-tool-label">{tool.name}</span>
+                    {toolSummary(tool.input) && (
+                      <span className="run-trace-tool-name">
+                        {toolSummary(tool.input)}
+                      </span>
+                    )}
+                  </div>
+                  {subagents[tool.id] && (
+                    <LiveSubagentTrace
+                      subagent={subagents[tool.id]}
+                      agentId={agentId}
+                      parentName={tool.name}
+                    />
                   )}
                 </div>
               ))}
             </div>
           );
         })}
+        {orphanSubagents.map((subagent) => (
+          <LiveSubagentTrace
+            key={subagent.parent}
+            subagent={subagent}
+            agentId={agentId}
+          />
+        ))}
       </div>
     </details>
   );
@@ -530,7 +618,15 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
   historySubagents: Record<string, SubagentHistory>;
   onRequestSubagents: () => void;
 }) {
-  const steps = useMemo(() => processSteps(message.blocks), [message.blocks]);
+  const { steps, roundCount } = useMemo(() => {
+    const rounds =
+      message.rounds && message.rounds.length > 0
+        ? message.rounds
+        : message.blocks.length > 0
+          ? [message.blocks]
+          : [];
+    return processRounds(rounds);
+  }, [message.rounds, message.blocks]);
   return (
     <div
       id={`message-${message.id}`}
@@ -542,6 +638,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
         </div>
         <AssistantProcess
           steps={steps}
+          roundCount={roundCount}
           agentId={agentId}
           subagents={historySubagents}
           onRequestSubagents={onRequestSubagents}
@@ -567,8 +664,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
 
 function StreamingRow({
   streamText,
-  streamReasoning,
-  activity,
+  rounds,
   subagents,
   liveArtifacts,
   agentId,
@@ -576,15 +672,20 @@ function StreamingRow({
   stopped = false,
 }: {
   streamText: string;
-  streamReasoning: string;
-  activity: LiveToolCall[];
+  rounds: LiveRound[];
   subagents: Record<string, LiveSubagent>;
   liveArtifacts: MessageArtifact[];
   agentId: string;
   agentName: string;
   stopped?: boolean;
 }) {
-  const latestActivity = activity[activity.length - 1]?.name ?? "";
+  const latestActivity = useMemo(() => {
+    for (let index = rounds.length - 1; index >= 0; index -= 1) {
+      const tools = rounds[index].tools;
+      if (tools.length > 0) return tools[tools.length - 1].name;
+    }
+    return "";
+  }, [rounds]);
   return (
     <div className="message-row assistant">
       <div className="message-bubble assistant streaming" data-quoteable="">
@@ -603,8 +704,7 @@ function StreamingRow({
           </div>
         )}
         <LiveProcess
-          reasoning={streamReasoning}
-          activity={activity}
+          rounds={rounds}
           subagents={subagents}
           streamingText={Boolean(streamText)}
           agentId={agentId}
@@ -632,8 +732,7 @@ export type MessageListProps = {
   onReload: () => void;
   onUseSuggestion: (text: string) => void;
   streamText: string;
-  streamReasoning: string;
-  activity: LiveToolCall[];
+  rounds: LiveRound[];
   subagents: Record<string, LiveSubagent>;
   historySubagents: Record<string, SubagentHistory>;
   onRequestSubagents: () => void;
@@ -848,8 +947,7 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
       {props.frozen && (
         <StreamingRow
           streamText={props.frozen.streamText}
-          streamReasoning={props.frozen.streamReasoning}
-          activity={props.frozen.activity}
+          rounds={props.frozen.rounds}
           subagents={props.frozen.subagents}
           liveArtifacts={props.frozen.artifacts}
           agentId={props.agentId}
@@ -861,8 +959,7 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
       {showStreaming && (
         <StreamingRow
           streamText={props.streamText}
-          streamReasoning={props.streamReasoning}
-          activity={props.activity}
+          rounds={props.rounds}
           subagents={props.subagents}
           liveArtifacts={props.liveArtifacts}
           agentId={props.agentId}

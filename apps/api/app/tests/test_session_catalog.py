@@ -168,6 +168,66 @@ async def test_messages_merge_consecutive_assistant_messages(monkeypatch):
     assert rows[1]["id"] == "a1"
     assert rows[1]["content"] == "hello"
     assert [block["type"] for block in rows[1]["blocks"]] == ["thinking"]
+    assert [
+        [block["type"] for block in round_blocks]
+        for round_blocks in rows[1]["rounds"]
+    ] == [["thinking"], []]
+
+
+@pytest.mark.asyncio
+async def test_messages_keep_round_boundaries(monkeypatch):
+    tool = {"type": "tool_use", "id": "t1", "name": "Read", "input": {}}
+    monkeypatch.setattr(
+        sdk_bridge,
+        "get_session_messages",
+        lambda session_id: [
+            SimpleNamespace(
+                type="user",
+                uuid="u1",
+                message={"role": "user", "content": "hi"},
+                parent_tool_use_id=None,
+            ),
+            SimpleNamespace(
+                type="assistant",
+                uuid="a1",
+                message={
+                    "role": "assistant",
+                    "content": [
+                        {"type": "thinking", "thinking": "hm"},
+                        tool,
+                    ],
+                },
+                parent_tool_use_id=None,
+            ),
+            SimpleNamespace(
+                type="assistant",
+                uuid="a2",
+                message={"role": "assistant", "content": [tool]},
+                parent_tool_use_id=None,
+            ),
+            SimpleNamespace(
+                type="assistant",
+                uuid="a3",
+                message={
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "done"}],
+                },
+                parent_tool_use_id=None,
+            ),
+        ],
+    )
+    catalog = session_catalog.SessionCatalog(FakeStore(), home=Path("/tmp"))
+    rows = await catalog.messages("s1")
+    assert len(rows) == 2
+    assert [
+        [block["type"] for block in round_blocks]
+        for round_blocks in rows[1]["rounds"]
+    ] == [["thinking", "tool_use"], ["tool_use"], []]
+    assert [block["type"] for block in rows[1]["blocks"]] == [
+        "thinking",
+        "tool_use",
+        "tool_use",
+    ]
 
 
 @pytest.mark.asyncio

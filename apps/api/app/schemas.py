@@ -302,6 +302,8 @@ class TranscriptMessageOut(BaseModel):
     role: str
     content: str = ""
     blocks: list[dict] = []
+    # One entry per assistant response (display round); empty for user rows.
+    rounds: list[list[dict]] = []
     artifacts: list[dict] = []
 
 

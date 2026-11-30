@@ -5,6 +5,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -14,9 +15,9 @@ import type {
   Attachment,
   ContextUsage,
   FrozenLive,
+  LiveRound,
   LiveSubagent,
   LiveTask,
-  LiveToolCall,
   MessageArtifact,
   QueuedInfo,
   SubagentHistory,
@@ -46,8 +47,7 @@ type ChatPanelProps = {
   loadError: string;
   onReload: () => void;
   streamText: string;
-  streamReasoning: string;
-  activity: LiveToolCall[];
+  rounds: LiveRound[];
   subagents: Record<string, LiveSubagent>;
   tasks: Record<string, LiveTask>;
   historySubagents: Record<string, SubagentHistory>;
@@ -121,7 +121,31 @@ export function ChatPanel(props: ChatPanelProps) {
   const [commandIndex, setCommandIndex] = useState(0);
   const [commandMenuDismissed, setCommandMenuDismissed] = useState(false);
   const throttledStreamText = useThrottledText(props.streamText);
-  const throttledStreamReasoning = useThrottledText(props.streamReasoning);
+  // Only the newest round still streams; earlier rounds are complete, so
+  // throttling the tail keeps Markdown re-renders bounded. Rounds only ever
+  // grow (append a round, append tools), so length + per-round tool counts +
+  // the throttled tail text cover everything the trace can display; depending
+  // on the raw rounds array instead would rebuild it on every token.
+  const lastReasoning = props.rounds.length
+    ? props.rounds[props.rounds.length - 1].reasoning
+    : "";
+  const throttledReasoning = useThrottledText(lastReasoning);
+  const roundsShape = props.rounds
+    .map((round) => round.tools.length)
+    .join(",");
+  const liveRounds = useMemo(() => {
+    if (props.rounds.length === 0) return props.rounds;
+    // A new round resets the tail text before the throttle hook's effect
+    // runs; never show the previous round's text under the new one.
+    const reasoning = lastReasoning.startsWith(throttledReasoning)
+      ? throttledReasoning
+      : lastReasoning;
+    const tail = {
+      ...props.rounds[props.rounds.length - 1],
+      reasoning,
+    };
+    return [...props.rounds.slice(0, -1), tail];
+  }, [props.rounds.length, roundsShape, throttledReasoning]);
   const [asrEnabled, setAsrEnabled] = useState(false);
   const [voiceStatus, setVoiceStatus] = useState<
     "idle" | "starting" | "recording" | "transcribing"
@@ -649,8 +673,7 @@ export function ChatPanel(props: ChatPanelProps) {
             onReload={reloadSession}
             onUseSuggestion={applySuggestion}
             streamText={throttledStreamText}
-            streamReasoning={throttledStreamReasoning}
-            activity={props.activity}
+            rounds={liveRounds}
             subagents={props.subagents}
             historySubagents={props.historySubagents}
             onRequestSubagents={props.onRequestSubagents}

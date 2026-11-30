@@ -56,6 +56,7 @@
 
 - 同一 session 串行、不同 session 并发；网页、微信、定时统一进入 `SessionRegistry`。
 - 聊天滚动跟随按用户意图判定：只有主动上滚才暂停跟随，布局变化和程序性滚动不改变跟随状态；消息行与消息列表按引用 memo，侧栏轮询结果等值时不更新状态。
+- 「执行过程」按轮次分组：实时由 SSE `round_start`（每次模型响应开始）界定，历史由 transcript 的 assistant 消息边界重建（`rounds` 字段，`blocks` 仍为扁平列表）；实时与历史同形，子 Agent 嵌在所属轮次派生它的工具下。
 - 长会话消息列表使用 `@tanstack/react-virtual` 窗口化；历史消息只渲染可视区附近，定位消息通过 `scrollToIndex`，DOM 查找只用于窗口外的排队消息。
 - 非聊天页面通过 `React.lazy` 按路由分包，登录后空闲预取；页面列表数据用 `src/pageCache.ts` 做进程内 stale-while-revalidate，二次进入先渲染缓存再后台刷新，写操作后使对应前缀失效。
 - 定时调度在单进程内；不要为 API 启动多个 worker。见 ADR-0002。

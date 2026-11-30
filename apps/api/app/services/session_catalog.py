@@ -218,7 +218,9 @@ class SessionCatalog:
                 # One turn can emit several assistant messages (thinking first,
                 # then the answer, and one per tool round). The chat renders a
                 # bubble per entry, so merge consecutive assistant messages
-                # into the turn's single bubble.
+                # into the turn's single bubble. Each message is one display
+                # round; ``rounds`` keeps those boundaries while ``blocks``
+                # stays the flat list other consumers (artifacts) already use.
                 if rows and rows[-1]["role"] == "assistant":
                     previous = rows[-1]
                     merged = "\n\n".join(
@@ -226,6 +228,8 @@ class SessionCatalog:
                     )
                     previous["content"] = merged
                     previous["blocks"].extend(blocks)
+                    # Copy: the flat list grows as later messages merge in.
+                    previous["rounds"].append(list(blocks))
                     previous["artifacts"] = _merge_artifacts(
                         previous["artifacts"], artifacts
                     )
@@ -236,6 +240,7 @@ class SessionCatalog:
                         "role": "assistant",
                         "content": content,
                         "blocks": blocks,
+                        "rounds": [list(blocks)],
                         "artifacts": artifacts,
                     }
                 )

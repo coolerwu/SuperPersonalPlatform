@@ -522,6 +522,7 @@ def test_messages_returns_transcript(client):
             "role": "user",
             "content": "hi",
             "blocks": [],
+            "rounds": [],
             "artifacts": [],
         }
     ]

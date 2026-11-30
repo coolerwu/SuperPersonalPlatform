@@ -33,6 +33,31 @@ def test_text_and_thinking_deltas():
     ) == [{"type": "reasoning_delta", "delta": "hm"}]
 
 
+def test_message_start_marks_a_round():
+    mapper = StreamMapper()
+    assert mapper.feed({"type": "message_start", "message": {}}) == [
+        {"type": "round_start"}
+    ]
+
+
+def test_message_start_drops_a_pending_tool_capture():
+    mapper = StreamMapper()
+    mapper.feed(
+        {
+            "type": "content_block_start",
+            "content_block": {"type": "tool_use", "name": "Read", "id": "t1"},
+        }
+    )
+    mapper.feed(
+        {
+            "type": "content_block_delta",
+            "delta": {"type": "input_json_delta", "partial_json": "{"},
+        }
+    )
+    assert mapper.feed({"type": "message_start"}) == [{"type": "round_start"}]
+    assert mapper.feed({"type": "content_block_stop"}) == []
+
+
 def test_tool_call_accumulates_input():
     mapper = StreamMapper()
     assert mapper.feed(

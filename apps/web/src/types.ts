@@ -188,6 +188,8 @@ export type TranscriptMessage = {
   role: "user" | "assistant" | "system";
   content: string;
   blocks: Array<{ type: string; [key: string]: unknown }>;
+  /** Assistant responses of one turn, one block list per display round. */
+  rounds?: Array<Array<{ type: string; [key: string]: unknown }>>;
   artifacts?: MessageArtifact[];
 };
 
@@ -202,6 +204,12 @@ export type LiveToolCall = {
   id: string;
   name: string;
   input: Record<string, unknown> | null;
+};
+
+/** One model response during the live turn: its thinking and the tools it issued. */
+export type LiveRound = {
+  reasoning: string;
+  tools: LiveToolCall[];
 };
 
 export type LiveSubagent = {
@@ -281,8 +289,7 @@ export type SessionTaskEvent =
 
 export type FrozenLive = {
   streamText: string;
-  streamReasoning: string;
-  activity: LiveToolCall[];
+  rounds: LiveRound[];
   subagents: Record<string, LiveSubagent>;
   artifacts: MessageArtifact[];
 };
@@ -331,6 +338,7 @@ export type SessionTurnStatus = {
 export type TurnStreamEvent =
   | { type: "assistant_delta"; delta: string }
   | { type: "reasoning_delta"; delta: string }
+  | { type: "round_start" }
   | {
       type: "tool_call";
       id?: string;

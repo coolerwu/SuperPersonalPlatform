@@ -10,6 +10,8 @@
 **turn** — 一次用户输入到 Agent 回复结束的执行单元。同一会话的 turn 串行，不同会话并发。
 **租约（`running_sessions`）** — turn 开始时写入的运行时记录。`has_turn=1` 表示有 turn 在跑（服务重启时 resume）；`has_turn=0` 只保留后台任务或已结束任务的状态。
 **注入轮（injected turn）** — 来源不是人工输入（通知、peer、channel）的 turn，不进入当前轮的展示。
+**轮次（round）** — turn 内的一次模型响应及其发起的工具批次；同一轮可包含多个并行工具调用。与 turn 的区别：turn 以用户输入开头、以回复结束，轮次是 turn 内的执行步骤。
+**执行过程（run trace）** — assistant 气泡里折叠展示的思考与工具调用轨迹，按轮次分组；不是回复正文。
 **后台任务（session task）** — turn 结束后仍在运行的 Task 工具任务，由会话级任务区展示，事件走会话级 SSE。
 **配置指纹** — 缓存 client 的配置摘要（instructions、Provider、权限档位、全局规则与 Agent 记忆的 mtime/size、插件与技能状态）。指纹变化后下一轮重建 client。
 

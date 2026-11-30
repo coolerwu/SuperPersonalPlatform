@@ -186,6 +186,13 @@ class StreamMapper:
 
     def feed(self, event: dict[str, Any]) -> list[dict[str, Any]]:
         kind = event.get("type")
+        if kind == "message_start":
+            # One assistant response is one display round in the run trace.
+            # Every round resets the pending tool capture.
+            self._tool_id = ""
+            self._tool_name = None
+            self._tool_json = ""
+            return [{"type": "round_start"}]
         if kind == "content_block_start":
             block = event.get("content_block") or {}
             if block.get("type") == "tool_use":

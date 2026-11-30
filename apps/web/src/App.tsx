@@ -15,6 +15,7 @@ import type {
   Attachment,
   ContextUsage,
   FrozenLive,
+  LiveRound,
   LiveSubagent,
   LiveTask,
   MessageArtifact,
@@ -148,8 +149,7 @@ type SessionLive = FrozenLive & {
 
 const EMPTY_LIVE: SessionLive = {
   streamText: "",
-  streamReasoning: "",
-  activity: [],
+  rounds: [],
   subagents: {},
   artifacts: [],
   notice: "",
@@ -161,6 +161,16 @@ const EMPTY_SUBAGENTS: Record<string, SubagentHistory> = {};
 
 function emptySubagent(parent: string): LiveSubagent {
   return { parent, text: "", tools: [] };
+}
+
+/** Append to the newest round, creating one if the stream skipped round_start. */
+function withLastRound(
+  rounds: LiveRound[],
+  update: (round: LiveRound) => LiveRound,
+): LiveRound[] {
+  if (rounds.length === 0) return [update({ reasoning: "", tools: [] })];
+  const last = update(rounds[rounds.length - 1]);
+  return [...rounds.slice(0, -1), last];
 }
 
 function mergeArtifact(
@@ -992,24 +1002,37 @@ export default function App() {
           notice: "",
         }));
         break;
+      case "round_start":
+        updateLive(forSession, (current) => ({
+          ...current,
+          rounds: [...current.rounds, { reasoning: "", tools: [] }],
+          notice: "",
+        }));
+        break;
       case "reasoning_delta":
         updateLive(forSession, (current) => ({
           ...current,
-          streamReasoning: current.streamReasoning + event.delta,
+          rounds: withLastRound(current.rounds, (round) => ({
+            ...round,
+            reasoning: round.reasoning + event.delta,
+          })),
           notice: "",
         }));
         break;
       case "tool_call":
         updateLive(forSession, (current) => ({
           ...current,
-          activity: [
-            ...current.activity,
-            {
-              id: event.id ?? "",
-              name: event.name,
-              input: event.input ?? null,
-            },
-          ],
+          rounds: withLastRound(current.rounds, (round) => ({
+            ...round,
+            tools: [
+              ...round.tools,
+              {
+                id: event.id ?? "",
+                name: event.name,
+                input: event.input ?? null,
+              },
+            ],
+          })),
           artifacts: event.artifact
             ? mergeArtifact(current.artifacts, event.artifact)
             : current.artifacts,
@@ -1151,8 +1174,7 @@ export default function App() {
             ...current,
             tracking: true,
             streamText: "",
-            streamReasoning: "",
-            activity: [],
+            rounds: [],
             subagents: {},
             artifacts: [],
           },
@@ -1481,8 +1503,7 @@ export default function App() {
         // A live stream owns these fields; reopening a busy session must not
         // wipe text the stream has already accumulated.
         streamText: streaming ? current.streamText : "",
-        streamReasoning: streaming ? current.streamReasoning : "",
-        activity: streaming ? current.activity : [],
+        rounds: streaming ? current.rounds : [],
         subagents: streaming ? current.subagents : {},
         artifacts: streaming ? current.artifacts : [],
         notice: failure || current.notice,
@@ -2230,14 +2251,12 @@ export default function App() {
           notice: "已请求停止当前任务。",
           frozen: {
             streamText: current.streamText,
-            streamReasoning: current.streamReasoning,
-            activity: current.activity,
+            rounds: current.rounds,
             subagents: current.subagents,
             artifacts: current.artifacts,
           },
           streamText: "",
-          streamReasoning: "",
-          activity: [],
+          rounds: [],
           subagents: {},
           artifacts: [],
         }));
@@ -2711,8 +2730,7 @@ export default function App() {
               loadError={loadErrorBySession[sessionId] ?? ""}
               onReload={() => reloadSession(sessionId)}
               streamText={live.streamText}
-              streamReasoning={live.streamReasoning}
-              activity={live.activity}
+              rounds={live.rounds}
               subagents={live.subagents}
               tasks={sessionId ? tasksBySession[sessionId] ?? {} : {}}
               historySubagents={
