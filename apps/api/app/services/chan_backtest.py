@@ -223,7 +223,6 @@ def simulate_trades(
         # Manage an existing position before considering a new entry.
         if position is not None:
             exposure_bars += 1
-            entry = position["entry_price"]
             stop = position["stop_loss"]
             target = position["take_profit"]
             long = position["side"] == "long"

@@ -144,6 +144,19 @@ systemctl --user restart agent-command-center.service
 curl --noproxy '*' http://127.0.0.1:8888/api/health
 ```
 
+同样的事也可以从开发机执行：`./deploy/prod.sh pull|install|restart|status|health|logs [n]`。脚本通过 ssh 在生产机跑对应命令，健康检查在目标机读取 token、不会打印。若要允许 Agent 直接执行这些操作，需要在仓库根建 `.claude/settings.json`（由用户维护，Agent 不能改自己的权限配置）：
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "Bash(./deploy/prod.sh:*)",
+      "Bash(bash deploy/prod.sh:*)"
+    ]
+  }
+}
+```
+
 `deploy/agent-command-center.service` 使用 `~/.super-personal-platform/.env` 作为 `EnvironmentFile`，并强制 `APP_DATA_DIR` / `APP_DATABASE_URL` 指向 `~/.super-personal-platform/data/`。用户级服务依赖 linger（`loginctl show-user qiuqiu -p Linger` 应为 `yes`）。
 
 ### 受限 Agent 的 Bash 沙箱
@@ -175,7 +188,8 @@ cd apps/web && npm run build
 
 ## 文档
 
-- `CLAUDE.md` — 当前架构、运行约定与协作规则（agent 契约）
+- `CLAUDE.md` — 架构入口、运行约定与协作规则（agent 契约）
+- `docs/architecture/` — 按主题的架构细节（聊天、渠道与定时、能力与记忆、业务页面）
 - `GLOSSARY.md` — 领域词汇
 - `docs/adr/` — 仍约束未来改动的决定
 - `docs/agents/` — agent skills 的仓库配置（issue tracker、triage 标签、domain docs）

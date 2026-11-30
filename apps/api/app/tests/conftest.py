@@ -22,10 +22,10 @@ for _proxy_name in (
 ):
     os.environ.pop(_proxy_name, None)
 
-import pytest
-from fastapi.testclient import TestClient
+import pytest  # noqa: E402  (env above must precede app import)
+from fastapi.testclient import TestClient  # noqa: E402
 
-from app.main import create_app
+from app.main import create_app  # noqa: E402  (env above must precede app import)
 
 
 @pytest.fixture(autouse=True)

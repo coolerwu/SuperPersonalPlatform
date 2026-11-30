@@ -403,7 +403,6 @@ async def test_archived_agent_jobs_are_hidden(client) -> None:
 async def test_permanent_delete_uses_cron_session_for_busy_and_cleanup(
     client,
 ) -> None:
-    store = client.app.state.settings_store
     suffix = uuid.uuid4().hex[:8]
     agent = client.post(
         "/api/agents", json={"name": f"CronBusy-{suffix}"}

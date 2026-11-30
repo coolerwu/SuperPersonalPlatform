@@ -23,11 +23,16 @@ Use this skill to finish changes in `/Users/wulang/Desktop/AI/SuperPersonalPlatf
    - this skill when the commit workflow itself changes.
 5. Run the required checks:
    - `.venv/bin/python -m pytest apps/api/app/tests`
+   - `.venv/bin/ruff check apps/api`
    - `cd apps/web && npm run build` (run `npm install` first when
      `package.json` changed)
    - `apps/web/dist` is committed; include the rebuilt assets in the commit.
    Production does not run npm; FastAPI serves the committed dist.
-6. Stage all uncommitted code with the exact command `git add .`.
+6. Stage all uncommitted code with the exact command `git add .`. Parallel
+   sessions share this checkout: after staging, `git reset -- <path>` any
+   `.scratch/<feature-slug>/` you did not create in this task and mention it
+   in the final report. Unrelated edits (e.g. `.claude/launch.json`) ride
+   along per this project's commit-everything convention; name them too.
 7. Commit with a concise imperative message.
 8. Push the current branch with `git push origin HEAD`.
 
@@ -58,26 +63,26 @@ Runtime state lives in `~/.super-personal-platform/`:
 If the user explicitly asks to deploy v1 on the target machine:
 
 1. Push the target branch to `origin` first and record the pushed SHA.
-2. On the target host:
-   `cd ~/SuperPersonalPlatform-v1-deploy && git pull --ff-only origin main`
-   Verify `git rev-parse HEAD` equals the pushed SHA and `git status --short` is clean.
-3. If `apps/api/pyproject.toml` changed, run `.venv/bin/pip install -e apps/api`.
-   Always verify a Chromium build is present for the venv Playwright before
-   restarting: `ls ~/.cache/ms-playwright | grep '^chromium-'`; if missing, run
-   `.venv/bin/playwright install chromium` (prefix
-   `PLAYWRIGHT_DOWNLOAD_HOST=https://npmmirror.com/mirrors/playwright` when the
-   default download is slow). If Chromium fails to start for missing shared
-   libraries, run `sudo .venv/bin/playwright install-deps chromium`.
-4. If `deploy/agent-command-center.service` changed, copy it to
-   `~/.config/systemd/user/` and run `systemctl --user daemon-reload`.
-5. Restart the service:
-   `systemctl --user restart agent-command-center.service`
-6. Verify separately with:
-   `systemctl --user is-active agent-command-center.service`
-   `curl --noproxy '*' http://127.0.0.1:8888/api/health`
-   Authenticate with `APP_AUTH_TOKEN` from `~/.super-personal-platform/.env`
-   without printing it.
-7. Report pull/HEAD, dependency install, service state, and health separately.
+2. Use `./deploy/prod.sh` for every step. It is allowlisted by the project's
+   `.claude/settings.json`; if the rules are missing, ask the user to add them
+   (an agent cannot edit its own permission settings). If auto mode still
+   denies a verb, give the user the exact command instead of retrying.
+   - `./deploy/prod.sh pull` — pull, print HEAD and status; verify HEAD equals
+     the pushed SHA and `git status --short` is clean.
+   - `./deploy/prod.sh install` — only when `apps/api/pyproject.toml` changed.
+   - Verify a Chromium build is present for the venv Playwright before
+     restarting: `ls ~/.cache/ms-playwright | grep '^chromium-'`; if missing, run
+     `.venv/bin/playwright install chromium` (prefix
+     `PLAYWRIGHT_DOWNLOAD_HOST=https://npmmirror.com/mirrors/playwright` when the
+     default download is slow). If Chromium fails to start for missing shared
+     libraries, run `sudo .venv/bin/playwright install-deps chromium`.
+   - If `deploy/agent-command-center.service` changed, copy it to
+     `~/.config/systemd/user/` and run `systemctl --user daemon-reload`.
+   - `./deploy/prod.sh restart` — restart the service and report its state.
+   - `./deploy/prod.sh health` — authenticated `/api/health`; the token is read
+     on the host and never printed.
+   - `./deploy/prod.sh logs [n]` — recent journal lines for diagnosis.
+3. Report pull/HEAD, dependency install, service state, and health separately.
    Do not claim deployment success if any phase failed.
 8. Never put SSH/sudo passwords, API keys, or tokens in repository files or
    command text.
