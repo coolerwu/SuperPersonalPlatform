@@ -24,6 +24,7 @@ import type {
   ChannelLogin,
   ChannelLoginStatus,
   CronJob,
+  ContextUsage,
   KnowledgeState,
   KnowledgeStatus,
   MapsConfig,
@@ -37,6 +38,7 @@ import type {
   SessionTurnStatus,
   SkillCatalog,
   SkillDetail,
+  SubagentHistory,
   SystemInfo,
   ToolsCatalog,
   PluginsCatalog,
@@ -225,6 +227,19 @@ export const api = {
   cancelQueuedTurn: (sessionId: string, turnId: string) =>
     request<{ cancelled: boolean }>(
       `/api/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/cancel`,
+      { method: "POST" },
+    ),
+  getSessionSubagents: (sessionId: string, agentId: string) =>
+    request<{ subagents: SubagentHistory[] }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/subagents?agent_id=${encodeURIComponent(agentId)}`,
+    ),
+  getContextUsage: (sessionId: string, agentId: string) =>
+    request<{ usage: ContextUsage }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/context-usage?agent_id=${encodeURIComponent(agentId)}`,
+    ),
+  stopSessionTask: (sessionId: string, taskId: string, agentId: string) =>
+    request<{ stopped: boolean }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/tasks/${encodeURIComponent(taskId)}/stop?agent_id=${encodeURIComponent(agentId)}`,
       { method: "POST" },
     ),
   getSessionTurn: (sessionId: string, turnId?: string) => {

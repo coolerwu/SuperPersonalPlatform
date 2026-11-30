@@ -7,17 +7,18 @@ import {
 
 export function SessionTaskPanel({
   tasks,
+  onStop,
 }: {
   tasks: Record<string, LiveTask>;
+  onStop?: (taskId: string) => void;
 }) {
   const list = sortTasks(tasks);
   if (list.length === 0) return null;
-  const running = list.filter(
-    (task) =>
-      task.status === "running" ||
-      task.status === "in_progress" ||
-      task.status === "pending",
-  ).length;
+  const isActive = (task: LiveTask) =>
+    task.status === "running" ||
+    task.status === "in_progress" ||
+    task.status === "pending";
+  const running = list.filter(isActive).length;
   return (
     <details className="session-tasks" open>
       <summary>
@@ -48,6 +49,16 @@ export function SessionTaskPanel({
               <small className="session-task-summary" title={task.summary}>
                 {task.summary}
               </small>
+            )}
+            {onStop && isActive(task) && (
+              <button
+                type="button"
+                className="session-task-stop"
+                title="只停止这个后台任务，当前轮次继续"
+                onClick={() => onStop(task.id)}
+              >
+                停止
+              </button>
             )}
           </div>
         ))}

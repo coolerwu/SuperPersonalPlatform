@@ -118,6 +118,38 @@ async def session_tasks_snapshot(
     return SessionTasksOut(**snapshot)
 
 
+@router.get("/sessions/{session_id}/subagents")
+async def session_subagents(
+    session_id: str, request: Request, agent_id: str
+) -> dict[str, object]:
+    catalog = _catalog(request)
+    rows = await catalog.subagents(session_id, agent_id)
+    if rows is None:
+        raise HTTPException(status_code=404, detail="session not found")
+    return {"subagents": rows}
+
+
+@router.get("/sessions/{session_id}/context-usage")
+async def session_context_usage(
+    session_id: str, request: Request, agent_id: str
+) -> dict[str, object]:
+    runner = getattr(request.app.state, "runner", None)
+    if runner is None:
+        raise HTTPException(status_code=503, detail="agent runtime is not running")
+    return {"usage": await runner.context_usage(session_id, agent_id)}
+
+
+@router.post("/sessions/{session_id}/tasks/{task_id}/stop")
+async def stop_session_task(
+    session_id: str, task_id: str, request: Request, agent_id: str
+) -> dict[str, bool]:
+    runner = getattr(request.app.state, "runner", None)
+    if runner is None:
+        raise HTTPException(status_code=503, detail="agent runtime is not running")
+    stopped = await runner.stop_session_task(session_id, task_id, agent_id)
+    return {"stopped": bool(stopped)}
+
+
 @router.get("/sessions/{session_id}/events")
 async def session_events(
     session_id: str, request: Request

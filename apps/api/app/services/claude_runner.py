@@ -1280,6 +1280,47 @@ class ClaudeTurnRunner:
                 raise
             self._evict_pending.discard(key)
 
+    async def stop_session_task(
+        self, session_id: str, task_id: str, agent_id: str
+    ) -> bool:
+        """Stop one background task; the CLI reports the terminal status."""
+        cached = self._clients.get((agent_id, session_id))
+        if cached is None:
+            return False
+        try:
+            await asyncio.wait_for(cached.client.stop_task(task_id), timeout=5)
+            return True
+        except Exception:
+            logger.warning(
+                "stop_task failed session=%s task=%s",
+                session_id,
+                task_id,
+                exc_info=True,
+            )
+            return False
+
+    async def context_usage(
+        self, session_id: str, agent_id: str
+    ) -> dict[str, Any] | None:
+        """Live context-window usage, or ``None`` without a cached client.
+
+        Spawning a CLI only to read usage would be wasteful, so a session
+        whose client was evicted simply reports nothing until its next turn.
+        """
+        cached = self._clients.get((agent_id, session_id))
+        if cached is None:
+            return None
+        try:
+            usage = await asyncio.wait_for(
+                cached.client.get_context_usage(), timeout=5
+            )
+        except Exception:
+            logger.warning(
+                "context usage failed session=%s", session_id, exc_info=True
+            )
+            return None
+        return usage if isinstance(usage, dict) else None
+
     async def interrupt(
         self,
         session_id: str,

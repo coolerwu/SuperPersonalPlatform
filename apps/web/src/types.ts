@@ -287,6 +287,29 @@ export type FrozenLive = {
   artifacts: MessageArtifact[];
 };
 
+export type SubagentTranscriptMessage = {
+  type: string;
+  text: string;
+  tools: {
+    id?: string | null;
+    name: string;
+    input: Record<string, unknown>;
+  }[];
+};
+
+export type SubagentHistory = {
+  id: string;
+  parent_tool_use_id: string | null;
+  messages: SubagentTranscriptMessage[];
+};
+
+export type ContextUsage = {
+  totalTokens?: number;
+  maxTokens?: number;
+  percentage?: number;
+  model?: string;
+} | null;
+
 export type SessionTurnStatus = {
   turn_id: string | null;
   busy: boolean;

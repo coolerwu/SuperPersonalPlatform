@@ -77,6 +77,63 @@ class SessionCatalog:
             return False
         return transcript_path(session_id, agent_id, home=self._home).is_file()
 
+    def owns(self, agent_id: str, session_id: str) -> bool:
+        """Whether the Agent's project holds this session's transcript."""
+        return self._owns(agent_id, session_id)
+
+    async def subagents(
+        self, session_id: str, agent_id: str
+    ) -> list[dict[str, Any]] | None:
+        """Rebuild a session's subagent transcripts for the chat history.
+
+        ``None`` means the session does not belong to this Agent; an empty
+        list means the session never spawned a subagent.
+        """
+        if not self._owns(agent_id, session_id):
+            return None
+        subagent_ids = await asyncio.to_thread(
+            sdk_bridge.list_subagents, session_id
+        )
+        rows: list[dict[str, Any]] = []
+        for subagent_id in subagent_ids:
+            messages = await asyncio.to_thread(
+                sdk_bridge.get_subagent_messages, session_id, subagent_id
+            )
+            parent: str | None = None
+            items: list[dict[str, Any]] = []
+            for message in messages:
+                parent_tool_use_id = getattr(message, "parent_tool_use_id", None)
+                if parent_tool_use_id and parent is None:
+                    parent = str(parent_tool_use_id)
+                raw = getattr(message, "message", None)
+                text, blocks = _text_from_message(raw if isinstance(raw, dict) else {})
+                tools = [
+                    {
+                        "id": block.get("id"),
+                        "name": str(block.get("name") or "工具调用"),
+                        "input": block.get("input")
+                        if isinstance(block.get("input"), dict)
+                        else {},
+                    }
+                    for block in blocks
+                    if block.get("type") == "tool_use"
+                ]
+                items.append(
+                    {
+                        "type": str(getattr(message, "type", "")),
+                        "text": text,
+                        "tools": tools,
+                    }
+                )
+            rows.append(
+                {
+                    "id": subagent_id,
+                    "parent_tool_use_id": parent,
+                    "messages": items,
+                }
+            )
+        return rows
+
     async def list_sessions(self, agent_id: str) -> list[dict[str, Any]]:
         settings = await self._store.get()
         labels = {

@@ -523,3 +523,52 @@ async def test_messages_without_agent_id_have_no_artifacts(monkeypatch):
     catalog = session_catalog.SessionCatalog(FakeStore(), home=Path("/tmp"))
     rows = await catalog.messages("s1")
     assert rows[0]["artifacts"] == []
+
+
+@pytest.mark.asyncio
+async def test_subagents_rebuild_transcripts(tmp_path, monkeypatch):
+    path = transcript_path(SESSION_ID, "default", home=tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{}\n")
+
+    monkeypatch.setattr(
+        sdk_bridge, "list_subagents", lambda session_id: ["agent-1"]
+    )
+    monkeypatch.setattr(
+        sdk_bridge,
+        "get_subagent_messages",
+        lambda session_id, agent_id: [
+            SimpleNamespace(
+                type="user",
+                parent_tool_use_id="tool-9",
+                message={"content": "explore the repo"},
+            ),
+            SimpleNamespace(
+                type="assistant",
+                parent_tool_use_id=None,
+                message={
+                    "content": [
+                        {"type": "text", "text": "done"},
+                        {
+                            "type": "tool_use",
+                            "id": "t1",
+                            "name": "Bash",
+                            "input": {"command": "ls"},
+                        },
+                    ]
+                },
+            ),
+        ],
+    )
+
+    catalog = session_catalog.SessionCatalog(FakeStore(), home=tmp_path)
+    rows = await catalog.subagents(SESSION_ID, "default")
+    assert rows is not None
+    assert rows[0]["id"] == "agent-1"
+    assert rows[0]["parent_tool_use_id"] == "tool-9"
+    assert rows[0]["messages"][0]["text"] == "explore the repo"
+    assert rows[0]["messages"][1]["text"] == "done"
+    assert rows[0]["messages"][1]["tools"][0]["name"] == "Bash"
+    assert rows[0]["messages"][1]["tools"][0]["input"] == {"command": "ls"}
+
+    assert await catalog.subagents(SESSION_ID, "other-agent") is None

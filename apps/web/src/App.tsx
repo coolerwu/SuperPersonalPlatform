@@ -13,6 +13,7 @@ import type {
   Agent,
   AgentSavePayload,
   Attachment,
+  ContextUsage,
   FrozenLive,
   LiveSubagent,
   LiveTask,
@@ -24,6 +25,7 @@ import type {
   SessionTaskEvent,
   SettingsTab,
   SkillInfo,
+  SubagentHistory,
   TranscriptMessage,
   TurnStreamEvent,
 } from "./types";
@@ -154,6 +156,8 @@ const EMPTY_LIVE: SessionLive = {
   tracking: false,
   frozen: null,
 };
+
+const EMPTY_SUBAGENTS: Record<string, SubagentHistory> = {};
 
 function emptySubagent(parent: string): LiveSubagent {
   return { parent, text: "", tools: [] };
@@ -299,6 +303,12 @@ export default function App() {
   const [tasksBySession, setTasksBySession] = useState<
     Record<string, Record<string, LiveTask>>
   >({});
+  const [subagentsBySession, setSubagentsBySession] = useState<
+    Record<string, Record<string, SubagentHistory>>
+  >({});
+  const [contextUsageBySession, setContextUsageBySession] = useState<
+    Record<string, ContextUsage>
+  >({});
   const [error, setError] = useState("");
   const [view, setView] = useState<View>(initialRoute?.view ?? "chat");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("provider");
@@ -354,6 +364,7 @@ export default function App() {
   const lastEventIndexRef = useRef<Record<string, number>>({});
   const reconnectAttemptsRef = useRef<Record<string, number>>({});
   const tasksBySessionRef = useRef<Record<string, Record<string, LiveTask>>>({});
+  const subagentsLoadedRef = useRef<Record<string, true>>({});
   const sessionEventsRef = useRef<Record<string, EventSource>>({});
   const sessionEventRetryRef = useRef<Record<string, number>>({});
   const streamGenerationRef = useRef(0);
@@ -750,6 +761,54 @@ export default function App() {
     }
     queuedTurnsRef.current = queued;
     delete activeTurnRef.current[id];
+  }
+
+  async function loadSessionSubagents(forSession: string) {
+    if (!forSession || subagentsLoadedRef.current[forSession]) return;
+    const owner =
+      sessionAgentRef.current[forSession] ?? agentIdRef.current ?? "";
+    if (!owner) return;
+    subagentsLoadedRef.current[forSession] = true;
+    try {
+      const { subagents } = await api.getSessionSubagents(forSession, owner);
+      const byParent: Record<string, SubagentHistory> = {};
+      for (const item of subagents) {
+        if (item.parent_tool_use_id) byParent[item.parent_tool_use_id] = item;
+      }
+      setSubagentsBySession((current) => ({
+        ...current,
+        [forSession]: byParent,
+      }));
+    } catch {
+      delete subagentsLoadedRef.current[forSession];
+    }
+  }
+
+  async function refreshContextUsage(forSession: string) {
+    const owner =
+      sessionAgentRef.current[forSession] ?? agentIdRef.current ?? "";
+    if (!forSession || !owner) return;
+    try {
+      const { usage } = await api.getContextUsage(forSession, owner);
+      setContextUsageBySession((current) => ({
+        ...current,
+        [forSession]: usage,
+      }));
+    } catch {
+      // Usage is decorative; a failed read hides the capsule.
+    }
+  }
+
+  async function stopSessionTask(taskId: string) {
+    const forSession = sessionIdRef.current;
+    const owner =
+      sessionAgentRef.current[forSession] ?? agentIdRef.current ?? "";
+    if (!forSession || !owner) return;
+    try {
+      await api.stopSessionTask(forSession, taskId, owner);
+    } catch (exc) {
+      setSessionError(describeApiError(exc), forSession);
+    }
   }
 
   /**
@@ -1453,6 +1512,15 @@ export default function App() {
     } finally {
       followUpRef.current.delete(forSession);
     }
+    // The turn may have spawned subagents and moved the context window.
+    delete subagentsLoadedRef.current[forSession];
+    setSubagentsBySession((current) => {
+      if (!(forSession in current)) return current;
+      const next = { ...current };
+      delete next[forSession];
+      return next;
+    });
+    void refreshContextUsage(forSession);
     if (endedTurnId) {
       // A failed/cancelled turn never wrote a transcript row; a completed turn
       // normally did, and the refresh above already dropped its pending copy by
@@ -1515,6 +1583,12 @@ export default function App() {
     if (!sessionId || !agentId) return;
     openSessionEvents(sessionId);
     return () => closeSessionEvents(sessionId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [agentId, sessionId]);
+
+  useEffect(() => {
+    if (!sessionId || !agentId) return;
+    void refreshContextUsage(sessionId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [agentId, sessionId]);
 
@@ -2641,6 +2715,12 @@ export default function App() {
               activity={live.activity}
               subagents={live.subagents}
               tasks={sessionId ? tasksBySession[sessionId] ?? {} : {}}
+              historySubagents={
+                sessionId ? subagentsBySession[sessionId] ?? EMPTY_SUBAGENTS : EMPTY_SUBAGENTS
+              }
+              onRequestSubagents={() => void loadSessionSubagents(sessionId)}
+              contextUsage={contextUsageBySession[sessionId] ?? null}
+              onStopTask={(taskId) => void stopSessionTask(taskId)}
               liveArtifacts={live.artifacts}
               frozen={live.frozen}
               sending={chatSending}

@@ -12,12 +12,14 @@ import {
 import { api, errorText } from "../api";
 import type {
   Attachment,
+  ContextUsage,
   FrozenLive,
   LiveSubagent,
   LiveTask,
   LiveToolCall,
   MessageArtifact,
   QueuedInfo,
+  SubagentHistory,
   TranscriptMessage,
 } from "../types";
 import {
@@ -48,6 +50,10 @@ type ChatPanelProps = {
   activity: LiveToolCall[];
   subagents: Record<string, LiveSubagent>;
   tasks: Record<string, LiveTask>;
+  historySubagents: Record<string, SubagentHistory>;
+  contextUsage: ContextUsage;
+  onRequestSubagents: () => void;
+  onStopTask: (taskId: string) => void;
   liveArtifacts: MessageArtifact[];
   frozen: FrozenLive | null;
   sending: boolean;
@@ -646,6 +652,8 @@ export function ChatPanel(props: ChatPanelProps) {
             streamReasoning={throttledStreamReasoning}
             activity={props.activity}
             subagents={props.subagents}
+            historySubagents={props.historySubagents}
+            onRequestSubagents={props.onRequestSubagents}
             liveArtifacts={props.liveArtifacts}
             frozen={props.frozen}
             sending={props.sending}
@@ -678,7 +686,24 @@ export function ChatPanel(props: ChatPanelProps) {
             <span>回到最新</span>
           </button>
         )}
-        <SessionTaskPanel tasks={props.tasks} />
+        {props.contextUsage &&
+          typeof props.contextUsage.percentage === "number" && (
+            <div
+              className="context-usage"
+              role="status"
+              title={
+                typeof props.contextUsage.totalTokens === "number" &&
+                typeof props.contextUsage.maxTokens === "number"
+                  ? `${props.contextUsage.totalTokens} / ${props.contextUsage.maxTokens} tokens${
+                      props.contextUsage.model ? ` · ${props.contextUsage.model}` : ""
+                    }`
+                  : props.contextUsage.model ?? ""
+              }
+            >
+              上下文 {Math.round(props.contextUsage.percentage)}%
+            </div>
+          )}
+        <SessionTaskPanel tasks={props.tasks} onStop={props.onStopTask} />
         {props.notice && (
           <div className="composer-notice" role="status">
             {props.notice}

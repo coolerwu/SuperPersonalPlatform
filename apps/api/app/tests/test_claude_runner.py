@@ -52,6 +52,7 @@ class FakeClient:
         self.interrupted = False
         self.connected = False
         self.disconnected = False
+        self.stopped_tasks: list[str] = []
         self.queried = asyncio.Event()
 
     async def connect(self):
@@ -79,6 +80,12 @@ class FakeClient:
 
     async def interrupt(self):
         self.interrupted = True
+
+    async def stop_task(self, task_id):
+        self.stopped_tasks.append(task_id)
+
+    async def get_context_usage(self):
+        return {"percentage": 42, "totalTokens": 100, "maxTokens": 200}
 
 
 class HangingClient(FakeClient):
@@ -560,6 +567,39 @@ async def test_foreign_result_alone_does_not_end_turn(tmp_path):
     outcome = await runner.run(turn, TurnStream())
     assert outcome.status == "failed"
     assert outcome.error == "run ended without result"
+
+
+@pytest.mark.asyncio
+async def test_stop_session_task_reaches_cached_client(tmp_path):
+    await init_db()
+    client = FakeClient([ResultMessage()])
+    runner = ClaudeTurnRunner(
+        store=FakeStore(make_agent()),
+        home=tmp_path,
+        client_factory=lambda options: client,
+    )
+    await runner.run(make_turn(), TurnStream())
+
+    assert await runner.stop_session_task(SESSION_ID, "task-1", "default") is True
+    assert client.stopped_tasks == ["task-1"]
+    assert await runner.stop_session_task("other-session", "task-1", "default") is False
+
+
+@pytest.mark.asyncio
+async def test_context_usage_requires_a_cached_client(tmp_path):
+    await init_db()
+    client = FakeClient([ResultMessage()])
+    runner = ClaudeTurnRunner(
+        store=FakeStore(make_agent()),
+        home=tmp_path,
+        client_factory=lambda options: client,
+    )
+    assert await runner.context_usage(SESSION_ID, "default") is None
+
+    await runner.run(make_turn(), TurnStream())
+    usage = await runner.context_usage(SESSION_ID, "default")
+    assert usage == {"percentage": 42, "totalTokens": 100, "maxTokens": 200}
+    assert await runner.context_usage(SESSION_ID, "other-agent") is None
 
 
 @pytest.mark.asyncio

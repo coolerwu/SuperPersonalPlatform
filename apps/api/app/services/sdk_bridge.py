@@ -61,6 +61,20 @@ def get_session_messages(session_id: str) -> list[Any]:
     return list(_get_messages(session_id))
 
 
+def list_subagents(session_id: str) -> list[str]:
+    # directory=None scans every project dir; CLAUDE_CODE_PROJECT_DIR_NAME
+    # decouples the on-disk project dir name from cwd.
+    from claude_agent_sdk import list_subagents as _list
+
+    return list(_list(session_id))
+
+
+def get_subagent_messages(session_id: str, agent_id: str) -> list[Any]:
+    from claude_agent_sdk import get_subagent_messages as _get_messages
+
+    return list(_get_messages(session_id, agent_id))
+
+
 def rename_session(session_id: str, title: str) -> None:
     from claude_agent_sdk import rename_session as _rename
 

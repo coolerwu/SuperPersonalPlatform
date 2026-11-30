@@ -16,6 +16,7 @@ import type {
   LiveToolCall,
   MessageArtifact,
   QueuedInfo,
+  SubagentHistory,
   TranscriptMessage,
 } from "../types";
 import { copyText } from "../clipboard";
@@ -37,7 +38,12 @@ const SUGGESTIONS = [
 
 type ProcessStep =
   | { kind: "thinking"; text: string }
-  | { kind: "tool"; name: string; input: Record<string, unknown> | null };
+  | {
+      kind: "tool";
+      name: string;
+      input: Record<string, unknown> | null;
+      id?: string;
+    };
 
 function commandReplyLabel(command: string): string {
   switch (command) {
@@ -105,7 +111,12 @@ function processSteps(blocks: TranscriptMessage["blocks"]): ProcessStep[] {
         block.input && typeof block.input === "object"
           ? (block.input as Record<string, unknown>)
           : null;
-      steps.push({ kind: "tool", name: String(block.name ?? "工具调用"), input });
+      steps.push({
+        kind: "tool",
+        name: String(block.name ?? "工具调用"),
+        input,
+        id: typeof block.id === "string" ? block.id : undefined,
+      });
     }
   }
   return steps;
@@ -120,17 +131,79 @@ function toolSummary(input: Record<string, unknown> | null): string {
   return "";
 }
 
+function SubagentTranscript({
+  history,
+  agentId,
+}: {
+  history: SubagentHistory;
+  agentId: string;
+}) {
+  const toolCount = history.messages.reduce(
+    (total, message) => total + message.tools.length,
+    0,
+  );
+  return (
+    <details className="run-trace-subagent history">
+      <summary className="run-trace-subagent-head">
+        <span className="run-trace-step-label">子 Agent</span>
+        <span className="run-trace-tool-label">{history.id}</span>
+        <span className="run-trace-tool-name">
+          {history.messages.length} 条消息
+          {toolCount > 0 ? ` · ${toolCount} 个工具` : ""}
+        </span>
+      </summary>
+      <div className="run-trace-subagent-body">
+        {history.messages.map((message, index) => (
+          <div
+            className={`run-trace-subagent-message ${message.type}`}
+            key={`${message.type}-${index}`}
+          >
+            {message.text && (
+              <Markdown content={message.text} agentId={agentId} />
+            )}
+            {message.tools.map((tool, toolIndex) => (
+              <div
+                className="run-trace-tool nested"
+                key={tool.id ?? `${tool.name}-${toolIndex}`}
+              >
+                <span className="run-trace-tool-dot" aria-hidden="true" />
+                <span className="run-trace-tool-label">{tool.name}</span>
+                {toolSummary(tool.input) && (
+                  <span className="run-trace-tool-name">
+                    {toolSummary(tool.input)}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 function AssistantProcess({
   steps,
   agentId,
+  subagents,
+  onRequestSubagents,
 }: {
   steps: ProcessStep[];
   agentId: string;
+  subagents?: Record<string, SubagentHistory>;
+  onRequestSubagents?: () => void;
 }) {
   if (steps.length === 0) return null;
   const toolCount = steps.filter((step) => step.kind === "tool").length;
   return (
-    <details className="message-thinking run-trace">
+    <details
+      className="message-thinking run-trace"
+      onToggle={(event) => {
+        if ((event.currentTarget as HTMLDetailsElement).open) {
+          onRequestSubagents?.();
+        }
+      }}
+    >
       <summary>
         <span>执行过程</span>
         <span className="run-trace-count">
@@ -147,11 +220,21 @@ function AssistantProcess({
               </div>
             </div>
           ) : (
-            <div className="run-trace-tool" key={`tool-${index}`}>
-              <span className="run-trace-tool-dot" aria-hidden="true" />
-              <span className="run-trace-tool-label">{step.name}</span>
-              {toolSummary(step.input) && (
-                <span className="run-trace-tool-name">{toolSummary(step.input)}</span>
+            <div key={`tool-${index}`}>
+              <div className="run-trace-tool">
+                <span className="run-trace-tool-dot" aria-hidden="true" />
+                <span className="run-trace-tool-label">{step.name}</span>
+                {toolSummary(step.input) && (
+                  <span className="run-trace-tool-name">
+                    {toolSummary(step.input)}
+                  </span>
+                )}
+              </div>
+              {step.id && subagents?.[step.id] && (
+                <SubagentTranscript
+                  history={subagents[step.id]}
+                  agentId={agentId}
+                />
               )}
             </div>
           ),
@@ -436,12 +519,16 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
   agentName,
   highlighted,
   onQuote,
+  historySubagents,
+  onRequestSubagents,
 }: {
   message: TranscriptMessage;
   agentId: string;
   agentName: string;
   highlighted: boolean;
   onQuote: (text: string) => void;
+  historySubagents: Record<string, SubagentHistory>;
+  onRequestSubagents: () => void;
 }) {
   const steps = useMemo(() => processSteps(message.blocks), [message.blocks]);
   return (
@@ -453,7 +540,12 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
         <div className="message-head">
           <span className="message-author">{agentName || "Agent"}</span>
         </div>
-        <AssistantProcess steps={steps} agentId={agentId} />
+        <AssistantProcess
+          steps={steps}
+          agentId={agentId}
+          subagents={historySubagents}
+          onRequestSubagents={onRequestSubagents}
+        />
         {message.content && <Markdown content={message.content} agentId={agentId} />}
         <ArtifactGrid artifacts={message.artifacts ?? []} agentId={agentId} />
       </div>
@@ -543,6 +635,8 @@ export type MessageListProps = {
   streamReasoning: string;
   activity: LiveToolCall[];
   subagents: Record<string, LiveSubagent>;
+  historySubagents: Record<string, SubagentHistory>;
+  onRequestSubagents: () => void;
   liveArtifacts: MessageArtifact[];
   frozen: FrozenLive | null;
   sending: boolean;
@@ -564,12 +658,16 @@ function MessageRow({
   agentName,
   highlighted,
   onQuote,
+  historySubagents,
+  onRequestSubagents,
 }: {
   message: TranscriptMessage;
   agentId: string;
   agentName: string;
   highlighted: boolean;
   onQuote: (text: string) => void;
+  historySubagents: Record<string, SubagentHistory>;
+  onRequestSubagents: () => void;
 }) {
   if (message.role === "system") {
     return (
@@ -595,6 +693,8 @@ function MessageRow({
       agentName={agentName}
       highlighted={highlighted}
       onQuote={onQuote}
+      historySubagents={historySubagents}
+      onRequestSubagents={onRequestSubagents}
     />
   );
 }
@@ -737,6 +837,8 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
                 agentName={props.agentName}
                 highlighted={highlightId === message.id}
                 onQuote={props.onQuote}
+                historySubagents={props.historySubagents}
+                onRequestSubagents={props.onRequestSubagents}
               />
             </div>
           );
