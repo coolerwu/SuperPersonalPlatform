@@ -30,6 +30,8 @@ import hashlib
 import json
 import logging
 import re
+import shutil
+import sys
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -254,7 +256,7 @@ class Turn:
 
 
 async def _prompt_stream(
-    prompt: str, prompt_uuid: str
+    prompt: str, prompt_uuid: str, *, verbatim: bool = False
 ) -> AsyncIterator[dict[str, Any]]:
     """Send one prompt as a uuid-stamped message.
 
@@ -263,14 +265,49 @@ async def _prompt_stream(
     ``origin`` stamp is the only kind an SDK host may assert; it also keeps the
     CLI's echo of our own prompt from being read as injected content. A fresh
     uuid per turn matters: the CLI skips a uuid it has already seen.
+
+    ``verbatim`` marks channel-origin text as client-composed so the CLI
+    delivers it as written: no ``@path`` file expansion and no slash-command
+    dispatch from text a stranger typed to the bot. Such a turn skips the
+    turn-start attachment pass, but the between-tool-calls pass still injects
+    rules and skill listings, so only an answer with no tool call misses them.
     """
-    yield {
+    message: dict[str, Any] = {
         "type": "user",
         "message": {"role": "user", "content": prompt},
         "parent_tool_use_id": None,
         "uuid": prompt_uuid,
         "origin": {"kind": "human"},
     }
+    if verbatim:
+        message["client_composed"] = True
+    yield message
+
+
+# Bash-only OS sandbox for restricted Agents. Tool-level file rules stay with
+# the workspace hook; this closes the "Bash can leave the workspace" hole.
+_SANDBOX_SETTINGS: dict[str, Any] = {
+    "enabled": True,
+    "autoAllowBashIfSandboxed": True,
+    "allowUnsandboxedCommands": False,
+    # Missing dependencies must fail loudly instead of silently running
+    # commands unsandboxed.
+    "failIfUnavailable": True,
+}
+
+
+def _sandbox_available() -> bool:
+    """Whether the host can back the CLI's Bash sandbox.
+
+    macOS uses seatbelt; Linux needs bubblewrap and socat on PATH. Deeper
+    problems (e.g. AppArmor blocking unprivileged user namespaces) surface
+    per command through ``failIfUnavailable``.
+    """
+    if sys.platform == "darwin":
+        return True
+    if sys.platform.startswith("linux"):
+        return shutil.which("bwrap") is not None and shutil.which("socat") is not None
+    return False
 
 
 def _delivery_content(
@@ -576,6 +613,14 @@ class ClaudeTurnRunner:
                         )
                     ]
                 }
+                if _sandbox_available():
+                    kwargs["sandbox"] = dict(_SANDBOX_SETTINGS)
+                else:
+                    logger.warning(
+                        "restricted agent %s runs without a Bash sandbox: "
+                        "macOS seatbelt or Linux bubblewrap+socat is required",
+                        agent.id,
+                    )
             else:
                 kwargs["permission_mode"] = app_settings.claude_permission_mode
                 # Platform and browser MCP tools are pre-approved; map and other MCP tools rely on bypassPermissions.
@@ -901,7 +946,11 @@ class ClaudeTurnRunner:
                     )
                     return outcome
                 prompt_uuid = uuid.uuid4().hex
-                await client.query(_prompt_stream(prompt, prompt_uuid))
+                await client.query(
+                    _prompt_stream(
+                        prompt, prompt_uuid, verbatim=turn.source == "wechat"
+                    )
+                )
                 self._query_sent.add(key)
                 if key in self._cancel_requested:
                     # /stop arrived while the prompt was being written; the

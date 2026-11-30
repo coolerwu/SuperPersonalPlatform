@@ -1353,6 +1353,107 @@ async def test_restricted_agent_uses_dont_ask_and_workspace_guard(tmp_path):
     assert decision["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
+def test_sandbox_available_platforms(monkeypatch):
+    monkeypatch.setattr(claude_runner.sys, "platform", "darwin")
+    assert claude_runner._sandbox_available() is True
+
+    monkeypatch.setattr(claude_runner.sys, "platform", "linux")
+    monkeypatch.setattr(claude_runner.shutil, "which", lambda name: f"/usr/bin/{name}")
+    assert claude_runner._sandbox_available() is True
+
+    monkeypatch.setattr(claude_runner.shutil, "which", lambda name: None)
+    assert claude_runner._sandbox_available() is False
+
+    monkeypatch.setattr(claude_runner.sys, "platform", "win32")
+    assert claude_runner._sandbox_available() is False
+
+
+@pytest.mark.asyncio
+async def test_restricted_agent_gets_bash_sandbox(tmp_path, monkeypatch):
+    await init_db()
+    monkeypatch.setattr(claude_runner, "_sandbox_available", lambda: True)
+    captured = []
+    agent = make_agent()
+    agent.access = "workspace"
+    runner = ClaudeTurnRunner(
+        store=FakeStore(agent),
+        home=tmp_path,
+        client_factory=lambda options: captured.append(options)
+        or FakeClient([ResultMessage()]),
+    )
+    await runner.run(make_turn(), TurnStream())
+
+    sandbox = captured[0].sandbox
+    assert sandbox["enabled"] is True
+    assert sandbox["autoAllowBashIfSandboxed"] is True
+    assert sandbox["allowUnsandboxedCommands"] is False
+    assert sandbox["failIfUnavailable"] is True
+
+
+@pytest.mark.asyncio
+async def test_restricted_agent_without_sandbox_deps_warns(tmp_path, monkeypatch, caplog):
+    await init_db()
+    monkeypatch.setattr(claude_runner, "_sandbox_available", lambda: False)
+    captured = []
+    agent = make_agent()
+    agent.access = "workspace"
+    runner = ClaudeTurnRunner(
+        store=FakeStore(agent),
+        home=tmp_path,
+        client_factory=lambda options: captured.append(options)
+        or FakeClient([ResultMessage()]),
+    )
+    with caplog.at_level("WARNING"):
+        await runner.run(make_turn(), TurnStream())
+
+    assert captured[0].sandbox is None
+    assert any("without a Bash sandbox" in record.message for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_full_agent_gets_no_sandbox(tmp_path, monkeypatch):
+    await init_db()
+    monkeypatch.setattr(claude_runner, "_sandbox_available", lambda: True)
+    captured = []
+    runner = ClaudeTurnRunner(
+        store=FakeStore(make_agent()),
+        home=tmp_path,
+        client_factory=lambda options: captured.append(options)
+        or FakeClient([ResultMessage()]),
+    )
+    await runner.run(make_turn(), TurnStream())
+    assert captured[0].sandbox is None
+
+
+@pytest.mark.asyncio
+async def test_wechat_turn_is_delivered_verbatim(tmp_path):
+    await init_db()
+    client = FakeClient([ResultMessage()])
+    runner = ClaudeTurnRunner(
+        store=FakeStore(make_agent()),
+        home=tmp_path,
+        client_factory=lambda options: client,
+    )
+    turn = make_turn(source="wechat")
+    turn.prompt = "@/etc/passwd"
+    await runner.run(turn, TurnStream())
+    assert client.prompt_messages[0]["client_composed"] is True
+    assert client.prompt_messages[0]["message"]["content"] == "@/etc/passwd"
+
+
+@pytest.mark.asyncio
+async def test_manual_turn_keeps_command_interpolation(tmp_path):
+    await init_db()
+    client = FakeClient([ResultMessage()])
+    runner = ClaudeTurnRunner(
+        store=FakeStore(make_agent()),
+        home=tmp_path,
+        client_factory=lambda options: client,
+    )
+    await runner.run(make_turn(), TurnStream())
+    assert "client_composed" not in client.prompt_messages[0]
+
+
 @pytest.mark.asyncio
 async def test_full_access_agent_keeps_bypass_and_no_hooks(tmp_path):
     await init_db()

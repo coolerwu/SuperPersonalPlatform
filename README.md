@@ -144,6 +144,18 @@ curl --noproxy '*' http://127.0.0.1:8888/api/health
 
 `deploy/agent-command-center.service` 使用 `~/.super-personal-platform/.env` 作为 `EnvironmentFile`，并强制 `APP_DATA_DIR` / `APP_DATABASE_URL` 指向 `~/.super-personal-platform/data/`。用户级服务依赖 linger（`loginctl show-user qiuqiu -p Linger` 应为 `yes`）。
 
+### 受限 Agent 的 Bash 沙箱
+
+受限 Agent（`access="workspace"`）的 Bash 命令跑在 OS 沙箱里：macOS 用 seatbelt，Linux 用 bubblewrap + socat。宿主机缺依赖时平台记 warning 并按原行为运行；装好依赖并重启后自动启用。Ubuntu 24.04 默认的 AppArmor 策略会限制非特权 user namespace，需要：
+
+```bash
+sudo apt-get install -y bubblewrap socat
+printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n  include if exists <local/bwrap>\n}\n' | sudo tee /etc/apparmor.d/bwrap
+sudo systemctl reload apparmor
+```
+
+沙箱只约束受限 Agent 的 Bash，文件工具仍由工作区 hook 限制；沙箱内命令不能自行绕过。
+
 ### 回滚与重建
 
 ```bash

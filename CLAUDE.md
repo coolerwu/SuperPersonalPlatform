@@ -22,6 +22,7 @@
 - Agent 状态：`active` 正常接收网页/渠道/定时；`paused` 与 `archived` 都拒绝网页新消息（409）、暂停该 Agent 的渠道轮询（保留 cursor）并跳过定时任务；非 active Agent 的渠道仍可在渠道页查看、编辑和删除；配置页把状态改回 `active` 即恢复（archived 也在 `GET /api/agents` 列表中），微信轮询随状态变更自动重启。
 - Agent 权限档位：`agents[].access` 为 `full`（超级，`bypassPermissions`）或 `workspace`（受限，`dontAsk` + 白名单 + `PreToolUse` hook）；`default` 固定 full，新建 Agent 默认 workspace；hook 把文件工具限制在各自工作区（`..`、绝对越界、符号链接逃逸、本机/内网 WebFetch 都拒绝），Bash、Task 与插件工具在白名单内仍可越界（首版已知限制）；`access` 入 client 配置指纹。受限 Agent 的白名单包含服务器级 `mcp__browser`；浏览器工具自身的 URL/主机校验仍是安全边界。见 ADR-0003。
 - Agent 可选 `max_turns`（单轮最大轮数）；留空沿用 CLI 默认（不限制），设置后作为 SDK 选项下发并进入 client 配置指纹，空闲 client 随配置保存关闭、忙碌会话下一轮重建。
+- 受限 Agent 的 Bash 跑在 OS 沙箱里（`sandbox` 选项：强制入沙箱、`autoAllowBashIfSandboxed`、依赖缺失时失败而非静默降级）；macOS 用 seatbelt，Linux 需 bubblewrap + socat。宿主机缺依赖时记 warning、按原行为运行，装好依赖并重启后自动启用；沙箱只约束 Bash，文件工具仍由工作区 hook 限制。
 
 ### 配置、密钥与数据
 
@@ -52,6 +53,7 @@
 ### 渠道
 
 - 渠道配置与 `channel_conversations`（key `"{channel_id}:{external_id}"`，含 `context_token`）在 `settings.json`；`channel_inbounds` 幂等去重；`channel_deliveries` 在入队时创建 `queued`、turn 开始时提升为 `pending`，结束回填并发送，重启补发；同一联系人静默 6 秒打包（无总时长上限）；文本/图片/文件、引用找回与渠道命令都保留；运行期截图实时推送的 `channel_images` 接线未做（浏览器工具已接入，当前无调用方）。
+- 渠道来源的 turn 以原文投递（`client_composed`）：入站文本不触发 `@路径` 展开与斜杠命令分发；网页来源 turn 保持原有引用/命令能力。原文投递的 turn 跳过 turn-start attachment，规则与技能清单在首个工具调用后补注入。
 - 渠道消息在入队前创建 `queued` 投递行，turn 开始时提升为 `pending`；排队中重启由启动兜底答复，`/stop` 丢弃排队 turn 的投递行。
 
 ### 定时
