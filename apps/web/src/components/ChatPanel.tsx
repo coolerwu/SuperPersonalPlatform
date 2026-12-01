@@ -49,6 +49,9 @@ type ChatPanelProps = {
   streamText: string;
   rounds: LiveRound[];
   subagents: Record<string, LiveSubagent>;
+  canLoadEarlier: boolean;
+  loadingEarlier: boolean;
+  onLoadEarlier: () => void;
   tasks: Record<string, LiveTask>;
   historySubagents: Record<string, SubagentHistory>;
   contextUsage: ContextUsage;
@@ -675,6 +678,9 @@ export function ChatPanel(props: ChatPanelProps) {
             streamText={throttledStreamText}
             rounds={liveRounds}
             subagents={props.subagents}
+            canLoadEarlier={props.canLoadEarlier}
+            loadingEarlier={props.loadingEarlier}
+            onLoadEarlier={props.onLoadEarlier}
             historySubagents={props.historySubagents}
             onRequestSubagents={props.onRequestSubagents}
             liveArtifacts={props.liveArtifacts}

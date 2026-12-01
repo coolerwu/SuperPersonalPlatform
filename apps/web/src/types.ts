@@ -190,6 +190,8 @@ export type TranscriptMessage = {
   blocks: Array<{ type: string; [key: string]: unknown }>;
   /** Assistant responses of one turn, one block list per display round. */
   rounds?: Array<Array<{ type: string; [key: string]: unknown }>>;
+  /** Marker on system rows that carry an action (currently "compaction"). */
+  variant?: string;
   artifacts?: MessageArtifact[];
 };
 

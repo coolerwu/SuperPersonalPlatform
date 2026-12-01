@@ -13,6 +13,7 @@ from app.schemas import (
     SessionTasksOut,
     TranscriptMessageOut,
 )
+from app.services.identifiers import is_canonical_uuid
 
 logger = logging.getLogger(__name__)
 
@@ -52,13 +53,23 @@ async def list_sessions(agent_id: str, request: Request) -> list[SessionSummaryO
 
 @router.get("/sessions/{session_id}/messages", response_model=list[TranscriptMessageOut])
 async def list_messages(
-    session_id: str, request: Request, agent_id: str
+    session_id: str,
+    request: Request,
+    agent_id: str,
+    before: str | None = None,
 ) -> list[TranscriptMessageOut]:
     catalog = _catalog(request)
-    return [
-        TranscriptMessageOut(**row)
-        for row in await catalog.messages(session_id, agent_id=agent_id)
-    ]
+    if before:
+        # Pre-compaction history: the SDK chain starts at the summary, so the
+        # earlier conversation is rebuilt from the raw transcript file.
+        if not is_canonical_uuid(before):
+            raise HTTPException(status_code=400, detail="invalid message id")
+        rows = await catalog.earlier_messages(
+            session_id, agent_id=agent_id, before=before
+        )
+    else:
+        rows = await catalog.messages(session_id, agent_id=agent_id)
+    return [TranscriptMessageOut(**row) for row in rows]
 
 
 @router.get("/sessions/{session_id}/stream")

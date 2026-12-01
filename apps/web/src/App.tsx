@@ -339,6 +339,10 @@ export default function App() {
   const [unreadBySession, setUnreadBySession] = useState<
     Record<string, "done" | "failed">
   >({});
+  /** Pre-compaction history loads once per open page: "loading" then "done". */
+  const [earlierBySession, setEarlierBySession] = useState<
+    Record<string, "loading" | "done">
+  >({});
 
   const streamsRef = useRef<Map<string, EventSource>>(new Map());
   const retryTimersRef = useRef<Map<string, number>>(new Map());
@@ -549,6 +553,48 @@ export default function App() {
 
   function setMessagesFor(id: string, list: TranscriptMessage[]) {
     setMessagesBySession((current) => ({ ...current, [id]: list }));
+  }
+
+  /**
+   * Load the conversation a compaction hid, on demand from the compaction
+   * note. The SDK chain starts at the summary; the backend rebuilds the
+   * earlier segments from the raw transcript.
+   */
+  async function loadEarlier(forSession: string) {
+    if (earlierBySession[forSession]) return;
+    const current = messagesBySession[forSession] ?? [];
+    const boundary = current.find((message) => message.variant === "compaction");
+    if (!boundary) return;
+    const owner = sessionAgentRef.current[forSession] ?? agentIdRef.current;
+    const anchor = current[0]?.id ?? "";
+    setEarlierBySession((state) => ({ ...state, [forSession]: "loading" }));
+    try {
+      const earlier = await api.listSessionMessages(
+        forSession,
+        owner,
+        boundary.id,
+      );
+      setMessagesBySession((state) => {
+        const existing = state[forSession] ?? [];
+        const seen = new Set(existing.map((message) => message.id));
+        const fresh = earlier.filter((message) => !seen.has(message.id));
+        if (fresh.length === 0) return state;
+        return { ...state, [forSession]: [...fresh, ...existing] };
+      });
+      setEarlierBySession((state) => ({ ...state, [forSession]: "done" }));
+      if (anchor) {
+        // Keep the user's place: centre the row that was on top before the
+        // prepend instead of leaving the viewport at the new top.
+        setFocus({ sessionId: forSession, messageId: anchor, nonce: Date.now() });
+      }
+    } catch (exc) {
+      setEarlierBySession((state) => {
+        const next = { ...state };
+        delete next[forSession];
+        return next;
+      });
+      setSessionError(describeApiError(exc), forSession);
+    }
   }
 
   function updatePendingUsers(next: Record<string, PendingUser[]>) {
@@ -1470,6 +1516,14 @@ export default function App() {
       settlePendingUsers(forSession, list);
       loaded = list;
       setMessagesFor(forSession, list);
+      // The reloaded list is the SDK chain again; any earlier history the
+      // user had loaded is gone, so the compaction note offers it once more.
+      setEarlierBySession((state) => {
+        if (!state[forSession]) return state;
+        const next = { ...state };
+        delete next[forSession];
+        return next;
+      });
       setLoadErrorFor(forSession, "");
       // Only a session owned by this agent (new, opened from its list, or
       // confirmed by that list) counts as loaded; an unknown deep link is not.
@@ -2732,6 +2786,12 @@ export default function App() {
               streamText={live.streamText}
               rounds={live.rounds}
               subagents={live.subagents}
+              canLoadEarlier={
+                messages[0]?.variant === "compaction" &&
+                earlierBySession[sessionId] !== "done"
+              }
+              loadingEarlier={earlierBySession[sessionId] === "loading"}
+              onLoadEarlier={() => void loadEarlier(sessionId)}
               tasks={sessionId ? tasksBySession[sessionId] ?? {} : {}}
               historySubagents={
                 sessionId ? subagentsBySession[sessionId] ?? EMPTY_SUBAGENTS : EMPTY_SUBAGENTS

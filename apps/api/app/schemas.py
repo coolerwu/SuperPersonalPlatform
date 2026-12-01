@@ -304,6 +304,8 @@ class TranscriptMessageOut(BaseModel):
     blocks: list[dict] = []
     # One entry per assistant response (display round); empty for user rows.
     rounds: list[list[dict]] = []
+    # Marker for system rows that carry an action (currently "compaction").
+    variant: str = ""
     artifacts: list[dict] = []
 
 

@@ -65,12 +65,14 @@ class RecordingRegistry:
 
 
 class RecordingCatalog:
-    def __init__(self, *, deleted=True, messages=None, rename_error=None):
+    def __init__(self, *, deleted=True, messages=None, earlier=None, rename_error=None):
         self.deleted = deleted
         self.rows = messages or []
+        self.earlier_rows = earlier or []
         self.rename_error = rename_error
         self.deleted_ids = []
         self.message_calls = []
+        self.earlier_calls = []
         self.rename_calls = []
 
     async def delete(self, agent_id, session_id):
@@ -80,6 +82,10 @@ class RecordingCatalog:
     async def messages(self, session_id, *, agent_id=None):
         self.message_calls.append((session_id, agent_id))
         return self.rows
+
+    async def earlier_messages(self, session_id, *, agent_id=None, before=""):
+        self.earlier_calls.append((session_id, agent_id, before))
+        return self.earlier_rows
 
     async def rename(self, session_id, title, *, agent_id=None):
         self.rename_calls.append((session_id, title, agent_id))
@@ -523,10 +529,34 @@ def test_messages_returns_transcript(client):
             "content": "hi",
             "blocks": [],
             "rounds": [],
+            "variant": "",
             "artifacts": [],
         }
     ]
     assert catalog.message_calls == [(SESSION_ID, "default")]
+
+
+def test_messages_before_compaction_loads_earlier_history(client):
+    boundary = "11111111-2222-4333-8444-555555555555"
+    catalog = RecordingCatalog(
+        earlier=[{"id": "m0", "role": "user", "content": "旧问题", "blocks": []}]
+    )
+    client.app.state.session_catalog = catalog
+    response = client.get(
+        f"/api/sessions/{SESSION_ID}/messages?agent_id=default&before={boundary}"
+    )
+    assert response.status_code == 200
+    assert response.json()[0]["content"] == "旧问题"
+    assert catalog.earlier_calls == [(SESSION_ID, "default", boundary)]
+    assert catalog.message_calls == []
+
+
+def test_messages_before_requires_message_id(client):
+    client.app.state.session_catalog = RecordingCatalog()
+    response = client.get(
+        f"/api/sessions/{SESSION_ID}/messages?agent_id=default&before=oops"
+    )
+    assert response.status_code == 400
 
 
 class DeletingRegistry(RecordingRegistry):

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -768,3 +769,147 @@ async def test_messages_collapse_compact_summary(monkeypatch):
         ("system", "上下文已压缩"),
         ("assistant", "ok"),
     ]
+
+
+def _write_transcript(home, rows):
+    path = transcript_path(SESSION_ID, "default", home=home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "\n".join(json.dumps(row, ensure_ascii=False) for row in rows),
+        encoding="utf-8",
+    )
+    return path
+
+
+def _chat(uuid, type_, content, parent=None):
+    role = "user" if type_ == "user" else "assistant"
+    body = content if isinstance(content, str) else content
+    return {
+        "uuid": uuid,
+        "type": type_,
+        "parentUuid": parent,
+        "message": {"role": role, "content": body},
+    }
+
+
+def _summary(uuid, parent, label):
+    return _chat(
+        uuid,
+        "user",
+        session_catalog.COMPACT_SUMMARY_PREFIX + f" {label}",
+        parent,
+    )
+
+
+@pytest.mark.asyncio
+async def test_earlier_messages_rebuilds_pre_compaction_segment(tmp_path):
+    _write_transcript(
+        tmp_path,
+        [
+            _chat("u1", "user", "旧问题"),
+            _chat(
+                "a1",
+                "assistant",
+                [{"type": "text", "text": "旧回答"}],
+                parent="u1",
+            ),
+            {"uuid": "b1", "type": "system", "parentUuid": None},
+            _summary("s2", "b1", "第二段摘要"),
+            _chat(
+                "u3",
+                "user",
+                "<command-name>/compact</command-name>",
+                parent="s2",
+            ),
+        ],
+    )
+    catalog = session_catalog.SessionCatalog(FakeStore(), home=tmp_path)
+    rows = await catalog.earlier_messages(SESSION_ID, agent_id="default", before="s2")
+    assert [(row["role"], row["content"]) for row in rows] == [
+        ("user", "旧问题"),
+        ("assistant", "旧回答"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_earlier_messages_steps_above_every_boundary(tmp_path):
+    _write_transcript(
+        tmp_path,
+        [
+            _summary("s0", None, "第一段摘要"),
+            _chat("u1", "user", "第一段问题", parent="s0"),
+            _chat(
+                "a1",
+                "assistant",
+                [{"type": "text", "text": "第一段回答"}],
+                parent="u1",
+            ),
+            {"uuid": "b1", "type": "system", "parentUuid": None},
+            _summary("s1", "b1", "第二段摘要"),
+            _chat("u2", "user", "第二段问题", parent="s1"),
+            _chat(
+                "a2",
+                "assistant",
+                [{"type": "text", "text": "第二段回答"}],
+                parent="u2",
+            ),
+            {"uuid": "b2", "type": "system", "parentUuid": None},
+            _summary("s2", "b2", "第三段摘要"),
+        ],
+    )
+    catalog = session_catalog.SessionCatalog(FakeStore(), home=tmp_path)
+    rows = await catalog.earlier_messages(SESSION_ID, agent_id="default", before="s2")
+    assert [(row["role"], row["content"]) for row in rows] == [
+        ("system", session_catalog.COMPACT_SYSTEM_TEXT),
+        ("user", "第一段问题"),
+        ("assistant", "第一段回答"),
+        ("system", session_catalog.COMPACT_SYSTEM_TEXT),
+        ("user", "第二段问题"),
+        ("assistant", "第二段回答"),
+    ]
+    assert rows[0]["variant"] == "compaction"
+
+
+@pytest.mark.asyncio
+async def test_earlier_messages_unknown_boundary(tmp_path):
+    _write_transcript(tmp_path, [_chat("u1", "user", "hi")])
+    catalog = session_catalog.SessionCatalog(FakeStore(), home=tmp_path)
+    rows = await catalog.earlier_messages(SESSION_ID, agent_id="default", before="nope")
+    assert rows == []
+
+
+@pytest.mark.asyncio
+async def test_messages_merge_compact_event_into_one_note(monkeypatch):
+    # Real chain order: the summary row comes first, then the command
+    # invocation and its "Compacted" output.
+    monkeypatch.setattr(
+        sdk_bridge,
+        "get_session_messages",
+        lambda session_id: [
+            _message(
+                "user",
+                "s1",
+                session_catalog.COMPACT_SUMMARY_PREFIX + " 摘要",
+            ),
+            _message(
+                "user",
+                "u2",
+                "<command-name>/compact</command-name>\n"
+                "<command-message>compact</command-message>",
+            ),
+            _message(
+                "user",
+                "u3",
+                "<local-command-stdout>Compacted </local-command-stdout>",
+            ),
+            _message("assistant", "a1", [{"type": "text", "text": "ok"}]),
+        ],
+    )
+    catalog = session_catalog.SessionCatalog(FakeStore(), home=Path("/tmp"))
+    rows = await catalog.messages("s1")
+    assert [(row["role"], row["content"]) for row in rows] == [
+        ("system", "上下文已压缩"),
+        ("user", "/compact"),
+        ("assistant", "ok"),
+    ]
+    assert rows[0]["variant"] == "compaction"

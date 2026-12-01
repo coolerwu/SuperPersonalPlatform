@@ -664,6 +664,9 @@ export type MessageListProps = {
   streamText: string;
   rounds: LiveRound[];
   subagents: Record<string, LiveSubagent>;
+  canLoadEarlier: boolean;
+  loadingEarlier: boolean;
+  onLoadEarlier: () => void;
   historySubagents: Record<string, SubagentHistory>;
   onRequestSubagents: () => void;
   liveArtifacts: MessageArtifact[];
@@ -689,6 +692,9 @@ function MessageRow({
   onQuote,
   historySubagents,
   onRequestSubagents,
+  showEarlier = false,
+  loadingEarlier = false,
+  onLoadEarlier,
 }: {
   message: TranscriptMessage;
   agentId: string;
@@ -697,11 +703,24 @@ function MessageRow({
   onQuote: (text: string) => void;
   historySubagents: Record<string, SubagentHistory>;
   onRequestSubagents: () => void;
+  showEarlier?: boolean;
+  loadingEarlier?: boolean;
+  onLoadEarlier?: () => void;
 }) {
   if (message.role === "system") {
     return (
       <div className="message-row system" role="note">
         <span className="message-system">{message.content}</span>
+        {showEarlier && (
+          <button
+            type="button"
+            className="message-system-action"
+            disabled={loadingEarlier}
+            onClick={onLoadEarlier}
+          >
+            {loadingEarlier ? "载入中…" : "载入更早的对话"}
+          </button>
+        )}
       </div>
     );
   }
@@ -868,6 +887,9 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
                 onQuote={props.onQuote}
                 historySubagents={props.historySubagents}
                 onRequestSubagents={props.onRequestSubagents}
+                showEarlier={item.index === 0 && props.canLoadEarlier}
+                loadingEarlier={props.loadingEarlier}
+                onLoadEarlier={props.onLoadEarlier}
               />
             </div>
           );

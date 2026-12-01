@@ -216,9 +216,9 @@ export const api = {
 
   listSessions: (agentId: string) =>
     request<SessionSummary[]>(`/api/agents/${agentId}/sessions`),
-  listSessionMessages: (sessionId: string, agentId: string) =>
+  listSessionMessages: (sessionId: string, agentId: string, before = "") =>
     request<TranscriptMessage[]>(
-      `/api/sessions/${encodeURIComponent(sessionId)}/messages?agent_id=${encodeURIComponent(agentId)}`,
+      `/api/sessions/${encodeURIComponent(sessionId)}/messages?agent_id=${encodeURIComponent(agentId)}${before ? `&before=${encodeURIComponent(before)}` : ""}`,
     ),
   interruptSession: (sessionId: string) =>
     request<{ interrupted: boolean; cancelled_turn_ids: string[] }>(

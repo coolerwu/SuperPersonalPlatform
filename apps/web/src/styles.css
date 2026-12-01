@@ -775,6 +775,27 @@ textarea {
   letter-spacing: 0.02em;
 }
 
+.message-system-action {
+  margin-left: 8px;
+  padding: 3px 10px;
+  border: 1px solid rgba(120, 130, 160, 0.25);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.message-system-action:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.message-system-action:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .message-avatar {
   flex: 0 0 auto;
   width: 32px;

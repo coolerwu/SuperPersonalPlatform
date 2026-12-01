@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from app.services import sdk_bridge
+from app.services import sdk_bridge, transcript_history
 from app.services.claude_env import workspace_for
 from app.services.claude_runner import transcript_path
 from app.services.identifiers import is_canonical_uuid, valid_agent_id
@@ -34,12 +34,10 @@ INTERRUPT_SYSTEM_TEXT = "本轮对话已被中断"
 # showing protocol XML as chat bubbles. Long local output is cut to one line.
 COMPACT_SYSTEM_TEXT = "上下文已压缩"
 # The SDK keeps the compaction summary as a user row (it is the model's only
-# post-compaction context) but never exposes its flag. Its opening sentence is
-# stable CLI output; the row is not user speech and stays out of chat history.
-COMPACT_SUMMARY_PREFIX = (
-    "This session is being continued from a previous conversation "
-    "that ran out of context."
-)
+# post-compaction context) but never exposes its flag; its opening sentence is
+# stable CLI output. The prefix lives beside the pre-compaction reader because
+# both need to recognize the boundary.
+COMPACT_SUMMARY_PREFIX = transcript_history.COMPACT_SUMMARY_PREFIX
 _LOCAL_COMMAND_LIMIT = 200
 _COMMAND_NAME = re.compile(r"<command-name>(.*?)</command-name>", re.S)
 _COMMAND_MESSAGE = re.compile(r"<command-message>.*?</command-message>", re.S)
@@ -84,20 +82,30 @@ def _command_protocol_row(content: str) -> tuple[str, str] | None:
 
 
 def _append_system(
-    rows: list[dict[str, Any]], message_id: str, text: str
+    rows: list[dict[str, Any]],
+    message_id: str,
+    text: str,
+    *,
+    variant: str = "",
 ) -> None:
     """Append a system note, collapsing an adjacent duplicate."""
-    if rows and rows[-1]["role"] == "system" and rows[-1]["content"] == text:
+    if (
+        rows
+        and rows[-1]["role"] == "system"
+        and rows[-1]["content"] == text
+        and rows[-1].get("variant", "") == variant
+    ):
         return
-    rows.append(
-        {
-            "id": message_id,
-            "role": "system",
-            "content": text,
-            "blocks": [],
-            "artifacts": [],
-        }
-    )
+    row: dict[str, Any] = {
+        "id": message_id,
+        "role": "system",
+        "content": text,
+        "blocks": [],
+        "artifacts": [],
+    }
+    if variant:
+        row["variant"] = variant
+    rows.append(row)
 
 
 def _text_from_message(message: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
@@ -132,6 +140,108 @@ def _merge_artifacts(
     for item in incoming:
         merged[item["path"]] = item
     return list(merged.values())
+
+
+def _shape_messages(
+    raw_messages: list[Any], workspace: Path | None
+) -> list[dict[str, Any]]:
+    """Turn transcript entries (SDK or raw JSONL) into chat rows."""
+    rows: list[dict[str, Any]] = []
+    # One compaction leaves a summary row and a "Compacted" output row around
+    # the command invocation; the invocation between them does not close the
+    # event, so the shared note is emitted once.
+    compact_pending = False
+    for message in raw_messages:
+        if getattr(message, "parent_tool_use_id", None):
+            continue
+        if str(getattr(message, "type", "")) == "user":
+            content, _ = _text_from_message(getattr(message, "message", {}) or {})
+            if not content.strip():
+                continue
+            message_id = str(getattr(message, "uuid", ""))
+            if content.strip() == INTERRUPT_MARKER:
+                _append_system(rows, message_id, INTERRUPT_SYSTEM_TEXT)
+                continue
+            if content.strip().startswith(COMPACT_SUMMARY_PREFIX):
+                _append_system(
+                    rows, message_id, COMPACT_SYSTEM_TEXT, variant="compaction"
+                )
+                compact_pending = True
+                continue
+            protocol = _command_protocol_row(content)
+            if protocol is not None:
+                role, text = protocol
+                if not text:
+                    continue
+                if role == "system":
+                    if compact_pending and text == COMPACT_SYSTEM_TEXT:
+                        continue
+                    _append_system(rows, message_id, text)
+                else:
+                    rows.append(
+                        {
+                            "id": message_id,
+                            "role": role,
+                            "content": text,
+                            "blocks": [],
+                            "artifacts": [],
+                        }
+                    )
+                continue
+            compact_pending = False
+            rows.append(
+                {
+                    "id": message_id,
+                    "role": "user",
+                    "content": content,
+                    "blocks": [],
+                    "artifacts": [],
+                }
+            )
+        elif str(getattr(message, "type", "")) == "assistant":
+            content, blocks = _text_from_message(
+                getattr(message, "message", {}) or {}
+            )
+            if content.strip() == NO_REPLY_TEXT and not blocks:
+                continue
+            if not content.strip() and not blocks:
+                continue
+            compact_pending = False
+            artifacts = (
+                collect_artifacts(blocks, workspace)
+                if workspace is not None
+                else []
+            )
+            # One turn can emit several assistant messages (thinking first,
+            # then the answer, and one per tool round). The chat renders a
+            # bubble per entry, so merge consecutive assistant messages
+            # into the turn's single bubble. Each message is one display
+            # round; ``rounds`` keeps those boundaries while ``blocks``
+            # stays the flat list other consumers (artifacts) already use.
+            if rows and rows[-1]["role"] == "assistant":
+                previous = rows[-1]
+                merged = "\n\n".join(
+                    part for part in (previous["content"], content) if part
+                )
+                previous["content"] = merged
+                previous["blocks"].extend(blocks)
+                # Copy: the flat list grows as later messages merge in.
+                previous["rounds"].append(list(blocks))
+                previous["artifacts"] = _merge_artifacts(
+                    previous["artifacts"], artifacts
+                )
+                continue
+            rows.append(
+                {
+                    "id": str(getattr(message, "uuid", "")),
+                    "role": "assistant",
+                    "content": content,
+                    "blocks": blocks,
+                    "rounds": [list(blocks)],
+                    "artifacts": artifacts,
+                }
+            )
+    return rows
 
 
 class SessionCatalog:
@@ -238,99 +348,29 @@ class SessionCatalog:
     ) -> list[dict[str, Any]]:
         if agent_id is not None and not self._owns(agent_id, session_id):
             return []
-        rows: list[dict[str, Any]] = []
         workspace = (
             workspace_for(agent_id, self._home) if agent_id is not None else None
         )
         raw_messages = await asyncio.to_thread(
             sdk_bridge.get_session_messages, session_id
         )
-        for message in raw_messages:
-            if getattr(message, "parent_tool_use_id", None):
-                continue
-            if str(getattr(message, "type", "")) == "user":
-                content, _ = _text_from_message(getattr(message, "message", {}) or {})
-                if not content.strip():
-                    continue
-                message_id = str(getattr(message, "uuid", ""))
-                if content.strip() == INTERRUPT_MARKER:
-                    _append_system(rows, message_id, INTERRUPT_SYSTEM_TEXT)
-                    continue
-                if content.strip().startswith(COMPACT_SUMMARY_PREFIX):
-                    # The summary row and the "Compacted" output row describe
-                    # one event; adjacent duplicates collapse to one note.
-                    _append_system(rows, message_id, COMPACT_SYSTEM_TEXT)
-                    continue
-                protocol = _command_protocol_row(content)
-                if protocol is not None:
-                    role, text = protocol
-                    if not text:
-                        continue
-                    if role == "system":
-                        _append_system(rows, message_id, text)
-                    else:
-                        rows.append(
-                            {
-                                "id": message_id,
-                                "role": role,
-                                "content": text,
-                                "blocks": [],
-                                "artifacts": [],
-                            }
-                        )
-                    continue
-                rows.append(
-                    {
-                        "id": message_id,
-                        "role": "user",
-                        "content": content,
-                        "blocks": [],
-                        "artifacts": [],
-                    }
-                )
-            elif str(getattr(message, "type", "")) == "assistant":
-                content, blocks = _text_from_message(
-                    getattr(message, "message", {}) or {}
-                )
-                if content.strip() == NO_REPLY_TEXT and not blocks:
-                    continue
-                if not content.strip() and not blocks:
-                    continue
-                artifacts = (
-                    collect_artifacts(blocks, workspace)
-                    if workspace is not None
-                    else []
-                )
-                # One turn can emit several assistant messages (thinking first,
-                # then the answer, and one per tool round). The chat renders a
-                # bubble per entry, so merge consecutive assistant messages
-                # into the turn's single bubble. Each message is one display
-                # round; ``rounds`` keeps those boundaries while ``blocks``
-                # stays the flat list other consumers (artifacts) already use.
-                if rows and rows[-1]["role"] == "assistant":
-                    previous = rows[-1]
-                    merged = "\n\n".join(
-                        part for part in (previous["content"], content) if part
-                    )
-                    previous["content"] = merged
-                    previous["blocks"].extend(blocks)
-                    # Copy: the flat list grows as later messages merge in.
-                    previous["rounds"].append(list(blocks))
-                    previous["artifacts"] = _merge_artifacts(
-                        previous["artifacts"], artifacts
-                    )
-                    continue
-                rows.append(
-                    {
-                        "id": str(getattr(message, "uuid", "")),
-                        "role": "assistant",
-                        "content": content,
-                        "blocks": blocks,
-                        "rounds": [list(blocks)],
-                        "artifacts": artifacts,
-                    }
-                )
-        return rows
+        return _shape_messages(raw_messages, workspace)
+
+    async def earlier_messages(
+        self, session_id: str, *, agent_id: str, before: str
+    ) -> list[dict[str, Any]]:
+        """History before a compaction summary, read from the raw transcript.
+
+        The SDK chain starts at the summary, so this is the only path to the
+        conversation that compaction hid.
+        """
+        if not self._owns(agent_id, session_id):
+            return []
+        path = transcript_path(session_id, agent_id, home=self._home)
+        entries = await asyncio.to_thread(
+            transcript_history.earlier_messages, path, before
+        )
+        return _shape_messages(entries, workspace_for(agent_id, self._home))
 
     async def rename(
         self, session_id: str, title: str, *, agent_id: str | None = None
