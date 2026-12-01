@@ -632,3 +632,139 @@ async def test_subagents_rebuild_transcripts(tmp_path, monkeypatch):
     assert rows[0]["messages"][1]["tools"][0]["input"] == {"command": "ls"}
 
     assert await catalog.subagents(SESSION_ID, "other-agent") is None
+
+
+def _message(type_, uuid, content, parent_tool_use_id=None):
+    role = "user" if type_ == "user" else "assistant"
+    return SimpleNamespace(
+        type=type_,
+        uuid=uuid,
+        message={"role": role, "content": content},
+        parent_tool_use_id=parent_tool_use_id,
+    )
+
+
+@pytest.mark.asyncio
+async def test_messages_render_forwarded_commands(monkeypatch):
+    # Exact shapes the CLI writes for a forwarded /compact (captured from a
+    # transcript): a command invocation row plus a local stdout row.
+    monkeypatch.setattr(
+        sdk_bridge,
+        "get_session_messages",
+        lambda session_id: [
+            _message(
+                "user",
+                "u1",
+                "<command-name>/compact</command-name>\n"
+                "            <command-message>compact</command-message>\n"
+                "            <command-args></command-args>",
+            ),
+            _message(
+                "user",
+                "u2",
+                "<local-command-stdout>Compacted </local-command-stdout>",
+            ),
+            _message(
+                "assistant", "a1", [{"type": "text", "text": "ok"}]
+            ),
+        ],
+    )
+    catalog = session_catalog.SessionCatalog(FakeStore(), home=Path("/tmp"))
+    rows = await catalog.messages("s1")
+    assert [(row["role"], row["content"]) for row in rows] == [
+        ("user", "/compact"),
+        ("system", "上下文已压缩"),
+        ("assistant", "ok"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_messages_unwrap_command_arguments(monkeypatch):
+    content = (
+        "<command-message>superpowers:brainstorming</command-message>\n"
+        "<command-name>/superpowers:brainstorming</command-name>\n"
+        "<command-args>来源\t状态\n小红书\t打不开</command-args>"
+    )
+    monkeypatch.setattr(
+        sdk_bridge,
+        "get_session_messages",
+        lambda session_id: [_message("user", "u1", content)],
+    )
+    catalog = session_catalog.SessionCatalog(FakeStore(), home=Path("/tmp"))
+    rows = await catalog.messages("s1")
+    assert rows[0]["role"] == "user"
+    assert rows[0]["content"] == "/superpowers:brainstorming 来源\t状态\n小红书\t打不开"
+
+
+@pytest.mark.asyncio
+async def test_messages_keep_text_outside_command_tags(monkeypatch):
+    content = "<command-name>/x</command-name> 后面还有用户的话"
+    monkeypatch.setattr(
+        sdk_bridge,
+        "get_session_messages",
+        lambda session_id: [_message("user", "u1", content)],
+    )
+    catalog = session_catalog.SessionCatalog(FakeStore(), home=Path("/tmp"))
+    rows = await catalog.messages("s1")
+    assert rows[0]["content"] == content
+
+
+@pytest.mark.asyncio
+async def test_messages_truncate_long_local_command_output(monkeypatch):
+    output = "x" * 500
+    monkeypatch.setattr(
+        sdk_bridge,
+        "get_session_messages",
+        lambda session_id: [
+            _message(
+                "user",
+                "u1",
+                f"<local-command-stdout>{output}</local-command-stdout>",
+            )
+        ],
+    )
+    catalog = session_catalog.SessionCatalog(FakeStore(), home=Path("/tmp"))
+    rows = await catalog.messages("s1")
+    assert rows[0]["role"] == "system"
+    assert rows[0]["content"].endswith("…")
+    assert len(rows[0]["content"]) == 201
+
+
+@pytest.mark.asyncio
+async def test_messages_collapse_compact_summary(monkeypatch):
+    summary = (
+        "This session is being continued from a previous conversation "
+        "that ran out of context. The summary below covers the earlier "
+        "portion of the conversation.\n\nSummary:\n聊到了日记回顾。\n\n"
+        "If you need specific details from before compaction, read the "
+        "full transcript at: /tmp/session.jsonl\nContinue the conversation "
+        "from where it left off without asking the user any further "
+        "questions."
+    )
+    monkeypatch.setattr(
+        sdk_bridge,
+        "get_session_messages",
+        lambda session_id: [
+            _message(
+                "user",
+                "u1",
+                "<command-name>/compact</command-name>\n"
+                "<command-message>compact</command-message>\n"
+                "<command-args></command-args>",
+            ),
+            _message("user", "u2", summary),
+            _message(
+                "user",
+                "u3",
+                "<local-command-stdout>Compacted </local-command-stdout>",
+            ),
+            _message("assistant", "a1", [{"type": "text", "text": "ok"}]),
+        ],
+    )
+    catalog = session_catalog.SessionCatalog(FakeStore(), home=Path("/tmp"))
+    rows = await catalog.messages("s1")
+    assert [(row["role"], row["content"]) for row in rows] == [
+        ("user", "/compact"),
+        ("system", "上下文已压缩"),
+        ("assistant", "ok"),
+    ]

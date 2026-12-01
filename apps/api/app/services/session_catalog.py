@@ -11,6 +11,7 @@ conversation bindings in the settings store.
 from __future__ import annotations
 
 import asyncio
+import re
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,75 @@ _TITLE_LIMIT = 80
 INTERRUPT_MARKER = "[Request interrupted by user]"
 NO_REPLY_TEXT = "No response requested."
 INTERRUPT_SYSTEM_TEXT = "本轮对话已被中断"
+# A forwarded slash command leaves a <command-name> row and a
+# <local-command-stdout> row in the transcript; replay unwraps them instead of
+# showing protocol XML as chat bubbles. Long local output is cut to one line.
+COMPACT_SYSTEM_TEXT = "上下文已压缩"
+# The SDK keeps the compaction summary as a user row (it is the model's only
+# post-compaction context) but never exposes its flag. Its opening sentence is
+# stable CLI output; the row is not user speech and stays out of chat history.
+COMPACT_SUMMARY_PREFIX = (
+    "This session is being continued from a previous conversation "
+    "that ran out of context."
+)
+_LOCAL_COMMAND_LIMIT = 200
+_COMMAND_NAME = re.compile(r"<command-name>(.*?)</command-name>", re.S)
+_COMMAND_MESSAGE = re.compile(r"<command-message>.*?</command-message>", re.S)
+_COMMAND_ARGS = re.compile(r"<command-args>(.*?)</command-args>", re.S)
+_LOCAL_STDOUT = re.compile(
+    r"^<local-command-stdout>(.*)</local-command-stdout>$", re.S
+)
+
+
+def _command_protocol_row(content: str) -> tuple[str, str] | None:
+    """Map a CLI slash-command transcript row to a displayable (role, text).
+
+    Forwarded slash commands are recorded as user messages wrapped in
+    ``<command-name>`` / ``<command-args>`` tags, and their local output as
+    ``<local-command-stdout>`` rows. Rendering those raw shows protocol XML as
+    chat bubbles: the invocation becomes the command the user sent, and the
+    output becomes a short system note.
+
+    ``None`` means the content is ordinary conversation (including user text
+    that merely mentions the tags but continues outside them).
+    """
+    text = content.strip()
+    name = _COMMAND_NAME.search(text)
+    if name is not None:
+        rest = _COMMAND_MESSAGE.sub("", _COMMAND_NAME.sub("", text))
+        args_match = _COMMAND_ARGS.search(rest)
+        rest = _COMMAND_ARGS.sub("", rest)
+        if rest.strip():
+            return None
+        command = name.group(1).strip()
+        args = (args_match.group(1) if args_match else "").strip()
+        return ("user", f"{command} {args}".rstrip() if args else command)
+    stdout = _LOCAL_STDOUT.match(text)
+    if stdout is not None:
+        output = stdout.group(1).strip()
+        if output == "Compacted":
+            return ("system", COMPACT_SYSTEM_TEXT)
+        if len(output) > _LOCAL_COMMAND_LIMIT:
+            output = output[:_LOCAL_COMMAND_LIMIT] + "…"
+        return ("system", output)
+    return None
+
+
+def _append_system(
+    rows: list[dict[str, Any]], message_id: str, text: str
+) -> None:
+    """Append a system note, collapsing an adjacent duplicate."""
+    if rows and rows[-1]["role"] == "system" and rows[-1]["content"] == text:
+        return
+    rows.append(
+        {
+            "id": message_id,
+            "role": "system",
+            "content": text,
+            "blocks": [],
+            "artifacts": [],
+        }
+    )
 
 
 def _text_from_message(message: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
@@ -182,20 +252,36 @@ class SessionCatalog:
                 content, _ = _text_from_message(getattr(message, "message", {}) or {})
                 if not content.strip():
                     continue
+                message_id = str(getattr(message, "uuid", ""))
                 if content.strip() == INTERRUPT_MARKER:
-                    rows.append(
-                        {
-                            "id": str(getattr(message, "uuid", "")),
-                            "role": "system",
-                            "content": INTERRUPT_SYSTEM_TEXT,
-                            "blocks": [],
-                            "artifacts": [],
-                        }
-                    )
+                    _append_system(rows, message_id, INTERRUPT_SYSTEM_TEXT)
+                    continue
+                if content.strip().startswith(COMPACT_SUMMARY_PREFIX):
+                    # The summary row and the "Compacted" output row describe
+                    # one event; adjacent duplicates collapse to one note.
+                    _append_system(rows, message_id, COMPACT_SYSTEM_TEXT)
+                    continue
+                protocol = _command_protocol_row(content)
+                if protocol is not None:
+                    role, text = protocol
+                    if not text:
+                        continue
+                    if role == "system":
+                        _append_system(rows, message_id, text)
+                    else:
+                        rows.append(
+                            {
+                                "id": message_id,
+                                "role": role,
+                                "content": text,
+                                "blocks": [],
+                                "artifacts": [],
+                            }
+                        )
                     continue
                 rows.append(
                     {
-                        "id": str(getattr(message, "uuid", "")),
+                        "id": message_id,
                         "role": "user",
                         "content": content,
                         "blocks": [],
