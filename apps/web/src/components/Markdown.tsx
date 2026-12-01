@@ -1,4 +1,12 @@
-import { Children, isValidElement, memo, ReactNode, useMemo, useState } from "react";
+import {
+  Children,
+  isValidElement,
+  memo,
+  ReactNode,
+  useMemo,
+  useState,
+  type ComponentProps,
+} from "react";
 import ReactMarkdown, { Components } from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import rehypeKatex from "rehype-katex";
@@ -9,10 +17,20 @@ import "katex/dist/katex.min.css";
 
 import { copyText } from "../clipboard";
 import {
+  dropDuplicateTitle,
+  remarkObsidian,
+  stripNoteFrontmatter,
+  type ObsidianNoteOptions,
+} from "../noteMarkdown";
+import {
   resolveRelativeToFile,
   workspaceFileUrl,
   workspaceLinkUrl,
 } from "../workspaceUrl";
+
+type RemarkPlugins = NonNullable<
+  ComponentProps<typeof ReactMarkdown>["remarkPlugins"]
+>;
 
 function textOf(node: ReactNode): string {
   if (typeof node === "string" || typeof node === "number") return String(node);
@@ -89,8 +107,16 @@ function buildComponents(agentId?: string, basePath?: string): Components {
         </a>
       );
     },
-    img({ src, alt }) {
-      return <img src={imageSrc(src)} alt={alt ?? ""} loading="lazy" />;
+    img({ src, alt, width, height }) {
+      return (
+        <img
+          src={imageSrc(src)}
+          alt={alt ?? ""}
+          width={width}
+          height={height}
+          loading="lazy"
+        />
+      );
     },
   };
 }
@@ -101,6 +127,7 @@ export const Markdown = memo(function Markdown({
   highlight = true,
   agentId,
   basePath,
+  obsidian,
 }: {
   content: string;
   streaming?: boolean;
@@ -110,21 +137,35 @@ export const Markdown = memo(function Markdown({
   agentId?: string;
   /** Workspace path of the file this Markdown came from, for relative links. */
   basePath?: string;
+  /** Render Obsidian note syntax; only the random-note page passes this. */
+  obsidian?: ObsidianNoteOptions;
 }) {
   const components = useMemo(
     () => buildComponents(agentId, basePath),
     [agentId, basePath],
   );
+  const remarkPlugins = useMemo<RemarkPlugins>(() => {
+    const plugins: RemarkPlugins = [
+      remarkGfm,
+      // Only $$...$$ is math; single-dollar text such as "$100 and $120"
+      // must stay plain text.
+      [remarkMath, { singleDollarTextMath: false }],
+      remarkBreaks,
+    ];
+    if (obsidian) plugins.push([remarkObsidian, obsidian]);
+    return plugins;
+  }, [obsidian]);
+  const prepared = useMemo(
+    () =>
+      obsidian
+        ? dropDuplicateTitle(stripNoteFrontmatter(content), obsidian.title)
+        : content,
+    [content, obsidian],
+  );
   return (
     <div className="markdown">
       <ReactMarkdown
-        remarkPlugins={[
-          remarkGfm,
-          // Only $$...$$ is math; single-dollar text such as "$100 and $120"
-          // must stay plain text.
-          [remarkMath, { singleDollarTextMath: false }],
-          remarkBreaks,
-        ]}
+        remarkPlugins={remarkPlugins}
         rehypePlugins={
           streaming || !highlight
             ? [[rehypeKatex, { throwOnError: false, strict: false }]]
@@ -135,7 +176,7 @@ export const Markdown = memo(function Markdown({
         }
         components={components}
       >
-        {content}
+        {prepared}
       </ReactMarkdown>
     </div>
   );

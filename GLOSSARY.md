@@ -37,6 +37,7 @@
 **auto memory** — Claude Code 自己管理的记忆（`claude/projects/<agent_id>/memory/`），平台只读展示。
 **知识库** — WebDAV 目录到 `knowledge/` 的双向镜像。
 **随机笔记** — `/knowledge` 页面每次随机展示一篇知识库笔记；洗牌进度存在 `knowledge_deck.json`。
+**Obsidian 方言** — 知识库笔记遵循的 Obsidian 扩展语法（`![[图片]]` 嵌入、`[[双链]]`、YAML frontmatter、callout 等），超出标准 Markdown 的写法需要单独解析。
 
 ## 权限
 

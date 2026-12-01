@@ -525,6 +525,8 @@ export type RandomNote = {
   title: string;
   content: string;
   size: number; // UTF-8 byte size of the note content
+  /** Embed target (text inside `![[...]]` before `|`) to knowledge-relative path. */
+  attachments: Record<string, string>;
 };
 
 export type RandomNoteMeta = {

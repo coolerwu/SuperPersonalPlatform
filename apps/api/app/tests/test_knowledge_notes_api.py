@@ -29,6 +29,7 @@ def test_random_note_returns_content(client, notes_dir):
         "title": "标题",
         "content": "# 标题\n正文",
         "size": len("# 标题\n正文".encode("utf-8")),
+        "attachments": {},
     }
     assert body["meta"] == {"seen": 1, "total": 1, "notice": ""}
 
@@ -62,3 +63,53 @@ def test_random_note_read_error_maps_to_500(client, monkeypatch):
     response = client.get("/api/knowledge/notes/random")
     assert response.status_code == 500
     assert "读取笔记失败" in response.json()["detail"]
+
+
+def test_random_note_includes_attachments(client, notes_dir):
+    theme = notes_dir / "99附件" / "标题"
+    theme.mkdir(parents=True)
+    (theme / "file-1.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (notes_dir / "note.md").write_text(
+        "# 标题\n\n![[file-1.png|294]]\n", encoding="utf-8"
+    )
+    body = client.get("/api/knowledge/notes/random").json()
+    assert body["note"]["attachments"] == {"file-1.png": "99附件/标题/file-1.png"}
+    assert body["note"]["content"] == "# 标题\n\n![[file-1.png|294]]\n"
+
+
+def test_random_note_omits_unresolved_embeds(client, notes_dir):
+    (notes_dir / "note.md").write_text("# 标题\n\n![[missing.png]]", encoding="utf-8")
+    body = client.get("/api/knowledge/notes/random").json()
+    assert body["note"]["attachments"] == {}
+
+
+def test_attachment_resolution_prefers_theme_folder(client, notes_dir):
+    theme = notes_dir / "99附件" / "标题"
+    theme.mkdir(parents=True)
+    (theme / "pic.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    other = notes_dir / "other"
+    other.mkdir()
+    (other / "pic.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (notes_dir / "note.md").write_text("# 标题\n\n![[pic.png]]", encoding="utf-8")
+    body = client.get("/api/knowledge/notes/random").json()
+    assert body["note"]["attachments"] == {"pic.png": "99附件/标题/pic.png"}
+
+
+def test_attachment_resolution_accepts_path_reference(client, notes_dir):
+    theme = notes_dir / "99附件" / "主题"
+    theme.mkdir(parents=True)
+    (theme / "pic.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (notes_dir / "note.md").write_text(
+        "# 标题\n\n![[99附件/主题/pic.png]]", encoding="utf-8"
+    )
+    body = client.get("/api/knowledge/notes/random").json()
+    assert body["note"]["attachments"] == {"99附件/主题/pic.png": "99附件/主题/pic.png"}
+
+
+def test_attachment_resolution_ignores_case(client, notes_dir):
+    theme = notes_dir / "99附件" / "标题"
+    theme.mkdir(parents=True)
+    (theme / "Pic.PNG").write_bytes(b"\x89PNG\r\n\x1a\n")
+    (notes_dir / "note.md").write_text("# 标题\n\n![[pic.png]]", encoding="utf-8")
+    body = client.get("/api/knowledge/notes/random").json()
+    assert body["note"]["attachments"] == {"pic.png": "99附件/标题/Pic.PNG"}

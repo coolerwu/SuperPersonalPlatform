@@ -95,7 +95,7 @@ npm run dev
 - **技能与插件**：全局技能库（带 seed 哈希跟踪）与官方插件集市；工具以运行时 init frame 为准。
 - **工具**：平台业务工具（回测、行情、交易记录、资产配置、缠论，共 19 个）与浏览器工具（13 个）经进程内 MCP 提供；地图为高德官方 HTTP MCP（可选）。
 - **记忆**：全局规则（`claude/CLAUDE.md`）与 Agent 记忆（`workspaces/<agent_id>/CLAUDE.md`）；Claude auto memory 只读展示。
-- **知识库与随机笔记**：WebDAV 双向镜像；`/knowledge` 页面随机展示一篇笔记，可带原文追问。
+- **知识库与随机笔记**：WebDAV 双向镜像；`/knowledge` 页面随机展示一篇笔记，按 Obsidian 方言渲染（图片嵌入、双链、frontmatter），可带原文追问。
 - **业务页面**：回测、交易记录、资产配置、缠论图，均不绑定 Agent。
 - **不包含**：平台自带搜索工具、`add_dirs`、知识库工具接入 Agent、rubric 质检、QuickJS eval、会话全文搜索、Run 历史、消息时间戳、进程重启后继续看当前输出。
 

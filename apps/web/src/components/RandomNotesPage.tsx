@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, api } from "../api";
 import { describeApiError } from "../errors";
@@ -23,6 +23,13 @@ export function RandomNotesPage({
   const [error, setError] = useState("");
   const [empty, setEmpty] = useState(false);
   const startedRef = useRef(false);
+  const obsidian = useMemo(
+    () =>
+      note
+        ? { attachments: note.attachments, title: note.title }
+        : undefined,
+    [note],
+  );
 
   const load = useCallback(async (exclude?: string) => {
     setLoading(true);
@@ -108,7 +115,11 @@ export function RandomNotesPage({
                   <span className="knowledge-card-size">{formatBytes(note.size)}</span>
                 </header>
                 <div className="knowledge-card-body">
-                  <Markdown content={note.content} highlight={false} />
+                  <Markdown
+                    content={note.content}
+                    highlight={false}
+                    obsidian={obsidian}
+                  />
                 </div>
               </>
             ) : (

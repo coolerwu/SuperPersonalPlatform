@@ -729,7 +729,7 @@ export function ChatPanel(props: ChatPanelProps) {
                   : props.contextUsage.model ?? ""
               }
             >
-              上下文 {Math.round(props.contextUsage.percentage)}%
+              上下文已用 {Math.round(props.contextUsage.percentage)}%
             </div>
           )}
         <SessionTaskPanel tasks={props.tasks} onStop={props.onStopTask} />

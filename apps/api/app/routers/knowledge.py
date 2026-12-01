@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import FileResponse
 
 from app.auth import require_auth
 from app.config import settings
 from app.schemas import KnowledgeConfigUpdate
+from app.services.knowledge_files import (
+    media_type_for,
+    resolve_knowledge_file,
+    resolve_note_embeds,
+)
 from app.services.knowledge_notes import (
     KnowledgeNotesEmpty,
     NoteReadError,
@@ -135,12 +142,37 @@ async def random_note(exclude: str = "") -> dict[str, object]:
         ) from exc
     except NoteReadError as exc:
         raise HTTPException(status_code=500, detail="读取笔记失败") from exc
+    attachments = await asyncio.to_thread(
+        resolve_note_embeds,
+        settings.knowledge_dir,
+        content,
+        entry.path,
+        entry.title,
+    )
     return {
         "note": {
             "path": entry.path,
             "title": entry.title,
             "content": content,
             "size": entry.size,
+            "attachments": attachments,
         },
         "meta": meta,
     }
+
+
+@router.get("/files/{path:path}")
+async def knowledge_file(path: str) -> FileResponse:
+    target = await asyncio.to_thread(
+        resolve_knowledge_file, settings.knowledge_dir, path
+    )
+    if target is None:
+        raise HTTPException(status_code=404, detail="file not found")
+    return FileResponse(
+        target,
+        media_type=media_type_for(target),
+        headers={
+            "Cache-Control": "private, no-cache",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

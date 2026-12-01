@@ -23,4 +23,4 @@
 
 - `running_sessions` 两用——`has_turn=1` 是 turn 租约，启动恢复只处理这种行；`has_turn=0` 保留后台任务或已完成任务的记录。`tasks_json` 保存任务快照，`SessionTaskService` 负责 `task_*` 实时广播、1 秒防抖写库、10 分钟保留、32 任务/64KB 上限和保活；`GET /api/sessions/{id}/tasks` 返回快照，`GET /api/sessions/{id}/events` 是会话级 SSE（先订阅再快照，断线重连靠新快照）。
 - 前端在输入框上方显示会话级任务区，跨 turn 保留；有运行中任务时 client 不按空闲 TTL 逐出，每个任务从 `started_at` 起最多保活 10 分钟；client 逐出、连接超时、配置重建、服务关机或重启时任务标记「已中断」。每轮「执行过程」不再显示任务列表，只保留思考/工具/子 Agent；删除会话时同时 `forget` 任务行。
-- 聊天页输入框上方显示当前会话的上下文用量胶囊（`GET /api/sessions/{uuid}/context-usage`，与 CLI `/context` 同源）；只读已缓存 client，会话没有活跃 client 时不显示，turn 结束与会话切换时刷新。
+- 聊天页输入框上方显示当前会话的上下文用量胶囊（`GET /api/sessions/{uuid}/context-usage`，与 CLI `/context` 同源；按「上下文已用 X%」展示，避免被读成剩余比例）；只读已缓存 client，会话没有活跃 client 时不显示，turn 结束与会话切换时刷新。
