@@ -32,6 +32,7 @@ import type {
   TurnStreamEvent,
 } from "./types";
 import { isBareSlashCommand } from "./messageContent";
+import { resolveSend, sessionKey } from "./composerSend";
 import { describeApiError } from "./errors";
 import { noteQuote } from "./noteQuote";
 import { applyTaskEvent, sessionTaskToLive } from "./taskFormat";
@@ -212,7 +213,6 @@ function queuedNotice(count: number): string {
     : QUEUED_NOTICE;
 }
 
-const NEW_SESSION_KEY = "__new__";
 const AGENT_STORAGE_KEY = "acc.selectedAgent";
 
 function readStoredAgent(): string {
@@ -230,11 +230,6 @@ function storeAgent(id: string): void {
   } catch {
     // Private mode or full storage: routing still works without the hint.
   }
-}
-
-/** Drafts and attachments belong to one conversation (or one pending new one). */
-function sessionKey(agentId: string, sessionId: string): string {
-  return `${agentId}:${sessionId || NEW_SESSION_KEY}`;
 }
 
 /** `crypto.randomUUID` needs a secure context; LAN HTTP still needs ids. */
@@ -2206,13 +2201,19 @@ export default function App() {
     attachments: Attachment[] = [],
     textOverride?: string,
   ): Promise<boolean> {
-    const sendAgentId = target?.agentId || agentIdRef.current || agentId;
-    const sendSessionId = target ? target.sessionId : sessionIdRef.current;
+    const resolvedSend = resolveSend(
+      target,
+      { agentId: agentIdRef.current || agentId, sessionId: sessionIdRef.current },
+      draftsRef.current,
+      textOverride,
+    );
+    const sendAgentId = resolvedSend.agentId;
+    const sendSessionId = resolvedSend.sessionId;
     const isCurrentLane =
       sendAgentId === (agentIdRef.current || agentId) &&
       sendSessionId === sessionIdRef.current;
-    const sendKey = sessionKey(sendAgentId, sendSessionId);
-    let text = (textOverride ?? draftsRef.current[sendKey] ?? "").trim();
+    const sendKey = resolvedSend.key;
+    let text = resolvedSend.text;
     const quoteText = (quotesByKey[sendKey] ?? "").trim();
     if ((!text && attachments.length === 0 && !quoteText) || !sendAgentId) {
       return false;
