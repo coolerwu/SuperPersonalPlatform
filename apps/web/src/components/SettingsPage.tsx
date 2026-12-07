@@ -426,7 +426,7 @@ export function SettingsPage(props: SettingsPageProps) {
             <div className="settings-subhead">会话与记忆维护</div>
             <form className="editor" onSubmit={saveRuntimeSettings}>
               <p className="hint">
-                超过保留天数没有更新的会话由 Claude Code 自己清理；平台只保存这个设置，不单独扫描
+                默认不清理（0）；超过保留天数没有更新的会话由 Claude Code 自己清理，平台只保存这个设置，不单独扫描
                 transcript。0 表示不清理。
               </p>
               <label className="field-label" htmlFor="retention-days">保留天数</label>

@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 
 
 class RuntimeSection(BaseModel):
-    session_retention_days: int = Field(default=30, ge=0)
+    session_retention_days: int = Field(default=0, ge=0)
     # One-way marker: the legacy app_configs retention value has been imported
     # (or the legacy table was absent) on a previous boot.
     legacy_import_done: bool = False

@@ -81,6 +81,22 @@ def rename_session(session_id: str, title: str) -> None:
     _rename(session_id, title)
 
 
+def get_session_info(session_id: str) -> Any | None:
+    # Single-session metadata read (no directory scan); the result carries
+    # the session's tag, which the sidebar uses for the archived group.
+    from claude_agent_sdk import get_session_info as _info
+
+    return _info(session_id)
+
+
+def tag_session(session_id: str, tag: str | None) -> None:
+    # The SDK appends a tag row and reads the last one on listing; ``None``
+    # appends a cleared marker. Used for archive state (ADR-0008).
+    from claude_agent_sdk import tag_session as _tag
+
+    _tag(session_id, tag)
+
+
 def delete_session(session_id: str, directory: str | None = None) -> None:
     # The SDK validates the UUID and removes both the transcript and its
     # sibling subagent transcript directory.

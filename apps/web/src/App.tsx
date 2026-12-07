@@ -23,6 +23,7 @@ import type {
   QueuedInfo,
   RandomNote,
   SessionSummary,
+  SessionTarget,
   SessionTaskEvent,
   SettingsTab,
   SkillInfo,
@@ -320,6 +321,7 @@ export default function App() {
     Record<string, ContextUsage>
   >({});
   const [error, setError] = useState("");
+  const [appTip, setAppTip] = useState("");
   const [view, setView] = useState<View>(initialRoute?.view ?? "chat");
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("provider");
   const [lastFeaturesView, setLastFeaturesView] = useState<View>(() => {
@@ -371,6 +373,7 @@ export default function App() {
   const agentsRef = useRef<Agent[]>([]);
   const draftsRef = useRef<Record<string, string>>({});
   const draftKeyRef = useRef("");
+  const appTipTimerRef = useRef<number | null>(null);
   const pendingSessionsRef = useRef<Record<string, true>>({});
   const commandPendingRef = useRef(false);
   // A /chat/<id> deep link is applied once the agent's sessions load.
@@ -925,17 +928,65 @@ export default function App() {
       channel_type: null,
       channel_name: null,
       busy: true,
+      archived: false,
     };
     return [{ ...placeholder, busy: true }, ...list];
   }
 
-  function changeDraft(value: string | ((current: string) => string)) {
-    const key = draftKeyRef.current;
-    setDraft((current) => {
-      const next = typeof value === "function" ? value(current) : value;
-      draftsRef.current[key] = next;
-      return next;
-    });
+  function changeDraft(key: string, value: string) {
+    setDraftFor(key, value);
+  }
+
+  function mergeDraft(current: string, text: string): string {
+    if (!current.trim()) return text;
+    return /\s$/.test(current) ? current + text : `${current} ${text}`;
+  }
+
+  function sessionTitleFor(target: SessionTarget): string {
+    return (
+      sessionsRef.current.find((item) => item.id === target.sessionId)?.title ||
+      "原会话"
+    );
+  }
+
+  function showAppTip(message: string) {
+    setAppTip(message);
+    if (appTipTimerRef.current !== null) {
+      window.clearTimeout(appTipTimerRef.current);
+    }
+    appTipTimerRef.current = window.setTimeout(() => {
+      appTipTimerRef.current = null;
+      setAppTip("");
+    }, 3200);
+  }
+
+  /** Append spoken text to its origin session's draft, wherever the user is now. */
+  function appendDraftFor(target: SessionTarget, text: string) {
+    const key = sessionKey(target.agentId, target.sessionId);
+    setDraftFor(key, mergeDraft(draftsRef.current[key] ?? "", text));
+    if (key !== draftKeyRef.current) {
+      showAppTip(`语音文字已放入「${sessionTitleFor(target)}」的草稿`);
+    }
+  }
+
+  async function sendVoice(
+    target: SessionTarget,
+    attachments: Attachment[],
+    text: string,
+  ): Promise<boolean> {
+    const key = sessionKey(target.agentId, target.sessionId);
+    const combined = mergeDraft(draftsRef.current[key] ?? "", text);
+    const sent = await send(target, attachments, combined);
+    if (!sent) {
+      // A send can bail before touching the draft; keep the spoken text.
+      setDraftFor(key, combined);
+      if (key !== draftKeyRef.current) {
+        showAppTip("语音消息未能发送，内容已放入原会话的草稿");
+      }
+    } else if (key !== draftKeyRef.current) {
+      showAppTip(`语音消息已发送到「${sessionTitleFor(target)}」`);
+    }
+    return sent;
   }
 
   function setDraftFor(key: string, value: string) {
@@ -2151,12 +2202,17 @@ export default function App() {
   }
 
   async function send(
+    target: SessionTarget | null,
     attachments: Attachment[] = [],
     textOverride?: string,
   ): Promise<boolean> {
-    let text = (textOverride ?? draft).trim();
-    const sendAgentId = agentIdRef.current || agentId;
-    const sendKey = sessionKey(sendAgentId, sessionIdRef.current);
+    const sendAgentId = target?.agentId || agentIdRef.current || agentId;
+    const sendSessionId = target ? target.sessionId : sessionIdRef.current;
+    const isCurrentLane =
+      sendAgentId === (agentIdRef.current || agentId) &&
+      sendSessionId === sessionIdRef.current;
+    const sendKey = sessionKey(sendAgentId, sendSessionId);
+    let text = (textOverride ?? draftsRef.current[sendKey] ?? "").trim();
     const quoteText = (quotesByKey[sendKey] ?? "").trim();
     if ((!text && attachments.length === 0 && !quoteText) || !sendAgentId) {
       return false;
@@ -2167,8 +2223,8 @@ export default function App() {
       // Use Claude Code's canonical command spelling for the turn.
       text = result.command;
     }
-    const wasNew = !sessionIdRef.current;
-    if (!wasNew && !loadedSessionsRef.current.has(sessionIdRef.current)) {
+    const wasNew = !sendSessionId;
+    if (!wasNew && !loadedSessionsRef.current.has(sendSessionId)) {
       // A send before the first transcript load would baseline at 0 and let a
       // same-text history row swallow the new pending message.
       setError("会话加载中，请稍候");
@@ -2187,7 +2243,7 @@ export default function App() {
     const content = attachmentBlock
       ? `附件已上传到工作区：\n${attachmentBlock}${body ? `\n\n${body}` : ""}`
       : body;
-    const targetSessionId = sessionIdRef.current || newSessionId();
+    const targetSessionId = sendSessionId || newSessionId();
     const newKey = sessionKey(sendAgentId, targetSessionId);
     const alreadyStreaming = streamsRef.current.has(targetSessionId);
     sessionAgentRef.current[targetSessionId] = sendAgentId;
@@ -2204,23 +2260,28 @@ export default function App() {
       queued: alreadyStreaming,
     });
     if (wasNew) {
-      // Show the new session, its URL and its optimistic question immediately;
-      // the POST only fills in the turn id.
-      skipRefreshRef.current.add(targetSessionId);
-      markSessionLoaded(targetSessionId);
-      sessionIdRef.current = targetSessionId;
-      setSessionId(targetSessionId);
-      applySessions([
-        {
-          id: targetSessionId,
-          title: "新会话",
-          last_modified: Date.now(),
-          channel_type: null,
-          channel_name: null,
-          busy: true,
-        },
-        ...sessionsRef.current.filter((item) => item.id !== targetSessionId),
-      ]);
+      // A background send (an origin session the user has left) must not yank
+      // the view to the new session; only show it when it is the current lane.
+      if (isCurrentLane) {
+        // Show the new session, its URL and its optimistic question immediately;
+        // the POST only fills in the turn id.
+        skipRefreshRef.current.add(targetSessionId);
+        markSessionLoaded(targetSessionId);
+        sessionIdRef.current = targetSessionId;
+        setSessionId(targetSessionId);
+        applySessions([
+          {
+            id: targetSessionId,
+            title: "新会话",
+            last_modified: Date.now(),
+            channel_type: null,
+            channel_name: null,
+            busy: true,
+            archived: false,
+          },
+          ...sessionsRef.current.filter((item) => item.id !== targetSessionId),
+        ]);
+      }
     }
     if (!alreadyStreaming) {
       updateLive(targetSessionId, () => ({ ...EMPTY_LIVE, tracking: true }));
@@ -2475,6 +2536,24 @@ export default function App() {
     void refreshSessions();
   }
 
+  async function archiveSession(id: string, archived: boolean) {
+    const owner = sessionAgentRef.current[id] ?? agentId;
+    if (archived && sessionsRef.current.find((item) => item.id === id)?.busy) {
+      return;
+    }
+    try {
+      await api.setSessionArchived(id, owner, archived);
+      applySessions(
+        sessionsRef.current.map((item) =>
+          item.id === id ? { ...item, archived } : item,
+        ),
+      );
+      void refreshSessions();
+    } catch (exc) {
+      setAgentError(describeApiError(exc), owner);
+    }
+  }
+
   async function deleteSession(id: string) {
     const forAgent = agentId;
     const key = sessionKey(forAgent, id);
@@ -2678,6 +2757,7 @@ export default function App() {
           setSidebarOpen(false);
           setSessionToRename(sessions.find((item) => item.id === id) ?? null);
         }}
+        onArchiveSession={archiveSession}
         settingsTab={settingsTab}
         onOpenSettingsTab={(tab) => {
           setSettingsTab(tab);
@@ -2824,12 +2904,17 @@ export default function App() {
               focusMessageId={focus?.sessionId === sessionId ? focus.messageId : ""}
               focusMessageNonce={focus?.nonce ?? 0}
               onDraftChange={changeDraft}
+              onDraftAppend={appendDraftFor}
               onClearQuote={() => clearQuoteFor(activeKey)}
               onAddAttachment={(file) => addAttachmentFor(activeKey, file)}
               onRemoveAttachment={(path) => removeAttachmentFor(activeKey, path)}
-              onSend={(sent, text) => send(sent, text)}
+              onSend={send}
+              onVoiceSend={sendVoice}
+              onVoiceCancelled={() => showAppTip("录音已取消")}
               onCancel={() => void cancel()}
               onQuote={quote}
+              sessionId={sessionId}
+              draftKey={activeKey}
             />
           )}
         </main>
@@ -2869,6 +2954,12 @@ export default function App() {
         onClose={() => setNewAgentOpen(false)}
         onCreate={createAgent}
       />
+
+      {appTip && (
+        <div className="app-tip" role="status">
+          {appTip}
+        </div>
+      )}
 
     </div>
   );

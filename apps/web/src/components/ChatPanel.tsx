@@ -20,6 +20,7 @@ import type {
   LiveTask,
   MessageArtifact,
   QueuedInfo,
+  SessionTarget,
   SubagentHistory,
   TranscriptMessage,
 } from "../types";
@@ -77,13 +78,26 @@ type ChatPanelProps = {
   focusSignal: number;
   focusMessageId: string;
   focusMessageNonce: number;
-  onDraftChange: (value: string) => void;
+  onDraftChange: (key: string, value: string) => void;
+  onDraftAppend: (target: SessionTarget, text: string) => void;
   onClearQuote: () => void;
   onAddAttachment: (file: Attachment) => void;
   onRemoveAttachment: (path: string) => void;
-  onSend: (attachments: Attachment[], textOverride?: string) => Promise<boolean>;
+  onSend: (
+    target: SessionTarget,
+    attachments: Attachment[],
+    textOverride?: string,
+  ) => Promise<boolean>;
+  onVoiceSend: (
+    target: SessionTarget,
+    attachments: Attachment[],
+    text: string,
+  ) => Promise<boolean>;
+  onVoiceCancelled: () => void;
   onCancel: () => void;
   onQuote: (text: string) => void;
+  sessionId: string;
+  draftKey: string;
 };
 
 type UploadItem = {
@@ -108,8 +122,12 @@ export function ChatPanel(props: ChatPanelProps) {
   onReloadRef.current = props.onReload;
   const onDraftChangeRef = useRef(props.onDraftChange);
   onDraftChangeRef.current = props.onDraftChange;
-  const onSendRef = useRef(props.onSend);
-  onSendRef.current = props.onSend;
+  const onDraftAppendRef = useRef(props.onDraftAppend);
+  onDraftAppendRef.current = props.onDraftAppend;
+  const onVoiceSendRef = useRef(props.onVoiceSend);
+  onVoiceSendRef.current = props.onVoiceSend;
+  const onVoiceCancelledRef = useRef(props.onVoiceCancelled);
+  onVoiceCancelledRef.current = props.onVoiceCancelled;
   const attachmentsRef = useRef(props.attachments);
   attachmentsRef.current = props.attachments;
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -162,14 +180,18 @@ export function ChatPanel(props: ChatPanelProps) {
   const voiceStartedAtRef = useRef(0);
   const voiceLimitRef = useRef(false);
   const voiceActionRef = useRef<"draft" | "send">("draft");
+  // The conversation recording started in; switching chats must not re-route
+  // the transcript, even after this panel unmounts.
+  const voiceTargetRef = useRef<SessionTarget>({
+    agentId: props.agentId,
+    sessionId: props.sessionId,
+  });
   const mountedRef = useRef(true);
   const waveformRef = useRef<HTMLCanvasElement | null>(null);
   const voiceAnalyserRef = useRef<AnalyserNode | null>(null);
   const voiceAudioContextRef = useRef<AudioContext | null>(null);
   const voiceStatusRef = useRef(voiceStatus);
   voiceStatusRef.current = voiceStatus;
-  const draftRef = useRef(props.draft);
-  draftRef.current = props.draft;
 
   const uploading = uploads.length > 0;
   const commandQuery = slashCommandQuery(props.draft);
@@ -222,6 +244,8 @@ export function ChatPanel(props: ChatPanelProps) {
       if (recorder && recorder.state !== "inactive") {
         recorder.onstop = null;
         recorder.stop();
+        // The composer is gone, so the tip must come from the app shell.
+        onVoiceCancelledRef.current();
       }
       voiceStreamRef.current?.getTracks().forEach((track) => track.stop());
       voiceStreamRef.current = null;
@@ -371,7 +395,10 @@ export function ChatPanel(props: ChatPanelProps) {
     if (!canSubmit) return;
     // Sending always follows the newest message, even if the user had scrolled up.
     follow();
-    const sent = await props.onSend(props.attachments);
+    const sent = await props.onSend(
+      { agentId: props.agentId, sessionId: props.sessionId },
+      props.attachments,
+    );
     if (sent) {
       setAttachError("");
     }
@@ -461,7 +488,7 @@ export function ChatPanel(props: ChatPanelProps) {
   }
 
   function applyCommand(command: string) {
-    props.onDraftChange(command);
+    props.onDraftChange(props.draftKey, command);
     setCommandMenuDismissed(true);
     textareaRef.current?.focus();
   }
@@ -472,9 +499,9 @@ export function ChatPanel(props: ChatPanelProps) {
   }, []);
 
   const applySuggestion = useCallback((text: string) => {
-    onDraftChangeRef.current(text);
+    onDraftChangeRef.current(props.draftKey, text);
     textareaRef.current?.focus();
-  }, []);
+  }, [props.draftKey]);
 
   const reloadSession = useCallback(() => onReloadRef.current(), []);
 
@@ -520,23 +547,21 @@ export function ChatPanel(props: ChatPanelProps) {
         setVoiceNotice("没有识别到语音内容");
         return;
       }
-      const current = draftRef.current;
-      const content = current.trim()
-        ? /\s$/.test(current)
-          ? current + text
-          : `${current} ${text}`
-        : text;
+      const target = voiceTargetRef.current;
       if (voiceActionRef.current === "send") {
-        const sent = await onSendRef.current(attachmentsRef.current, content);
+        const sent = await onVoiceSendRef.current(
+          target,
+          attachmentsRef.current,
+          text,
+        );
         if (sent) {
           setVoiceNotice("");
         } else {
-          onDraftChangeRef.current(content);
           textareaRef.current?.focus();
-          setVoiceNotice("已转写，但当前无法发送，内容已放入输入框");
+          setVoiceNotice("已转写，但没能发送，内容已放回发起会话的输入框");
         }
       } else {
-        onDraftChangeRef.current(content);
+        onDraftAppendRef.current(target, text);
         textareaRef.current?.focus();
         setVoiceNotice(
           voiceLimitRef.current ? "已到 2 分钟上限，文字已放入输入框" : "",
@@ -587,6 +612,10 @@ export function ChatPanel(props: ChatPanelProps) {
     setVoiceNotice("");
     voiceLimitRef.current = false;
     voiceActionRef.current = "draft";
+    voiceTargetRef.current = {
+      agentId: props.agentId,
+      sessionId: props.sessionId,
+    };
     voiceStatusRef.current = "starting";
     setVoiceStatus("starting");
     try {
@@ -864,7 +893,7 @@ export function ChatPanel(props: ChatPanelProps) {
                   disabled={!props.draft}
                   onClick={() => {
                     setMenuOpen(false);
-                    props.onDraftChange("");
+                    props.onDraftChange(props.draftKey, "");
                   }}
                 >
                   <span className="composer-menu-icon" aria-hidden="true">
@@ -1002,7 +1031,7 @@ export function ChatPanel(props: ChatPanelProps) {
             ref={textareaRef}
             value={props.draft}
             onChange={(event) => {
-              props.onDraftChange(event.target.value);
+              props.onDraftChange(props.draftKey, event.target.value);
               setCommandMenuDismissed(false);
               setCommandIndex(0);
             }}

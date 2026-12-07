@@ -55,6 +55,137 @@ function SidebarMenu({
   );
 }
 
+type SessionRowProps = {
+  session: SessionSummary;
+  selected: boolean;
+  unread: "done" | "failed" | undefined;
+  onSelect: (id: string) => void;
+  onRename: (id: string) => void;
+  onDelete: (id: string) => void;
+  onArchive: (id: string, archived: boolean) => void;
+};
+
+function SessionRow({
+  session,
+  selected,
+  unread,
+  onSelect,
+  onRename,
+  onDelete,
+  onArchive,
+}: SessionRowProps) {
+  const archiveBlocked = !session.archived && session.busy;
+  return (
+    <div
+      className={`session-item ${selected ? "selected" : ""} ${session.archived ? "archived" : ""}`}
+      onClick={() => onSelect(session.id)}
+    >
+      <div className="session-main">
+        <div className="session-title">
+          {unread && (
+            <span
+              className={`session-unread ${unread}`}
+              role="img"
+              title={unread === "failed" ? "执行失败" : "已完成"}
+              aria-label={unread === "failed" ? "执行失败" : "已完成"}
+            />
+          )}
+          {session.channel_type === "wechat" && (
+            <span className="session-channel" title={session.channel_name ?? "微信"}>
+              微信
+            </span>
+          )}
+          {session.title || "新会话"}
+        </div>
+        <div className="session-meta">
+          {session.busy && (
+            <span className="session-activity running">忙碌</span>
+          )}
+          {sessionTime(session.last_modified)}
+        </div>
+      </div>
+      <button
+        className="icon-button subtle session-rename"
+        title="重命名会话"
+        aria-label="重命名会话"
+        onClick={(event) => {
+          event.stopPropagation();
+          onRename(session.id);
+        }}
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="13"
+          height="13"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 20h9" />
+          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+        </svg>
+      </button>
+      <button
+        className="icon-button subtle session-archive"
+        title={
+          session.archived
+            ? "取消归档"
+            : archiveBlocked
+              ? "忙碌中，暂不能归档"
+              : "归档会话"
+        }
+        aria-label={session.archived ? "取消归档" : "归档会话"}
+        disabled={archiveBlocked}
+        onClick={(event) => {
+          event.stopPropagation();
+          if (archiveBlocked) return;
+          onArchive(session.id, !session.archived);
+        }}
+      >
+        <svg
+          viewBox="0 0 24 24"
+          width="13"
+          height="13"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M3 8.5h18V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8.5z" />
+          <path d="M3 8.5 5 4h14l2 4.5" />
+          {session.archived ? (
+            <>
+              <path d="M12 15v-4.5" />
+              <path d="m9.6 12.4 2.4-2.4 2.4 2.4" />
+            </>
+          ) : (
+            <>
+              <path d="M12 11v4.5" />
+              <path d="m9.6 13.1 2.4 2.4 2.4-2.4" />
+            </>
+          )}
+        </svg>
+      </button>
+      <button
+        className="icon-button subtle"
+        title="删除会话"
+        aria-label="删除会话"
+        onClick={(event) => {
+          event.stopPropagation();
+          onDelete(session.id);
+        }}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
 type SidebarProps = {
   open: boolean;
   onClose: () => void;
@@ -71,6 +202,7 @@ type SidebarProps = {
   newSessionActive: boolean;
   onDeleteSession: (id: string) => void;
   onRenameSession: (id: string) => void;
+  onArchiveSession: (id: string, archived: boolean) => void;
   onOpenMemory: () => void;
   onOpenKnowledge: () => void;
   onOpenSkills: () => void;
@@ -120,6 +252,9 @@ export function Sidebar(props: SidebarProps) {
     () => new Set<MenuSection>(["trade", "config"]),
   );
   const [capabilitiesOpen, setCapabilitiesOpen] = useState(true);
+  const [archivedOpen, setArchivedOpen] = useState(false);
+  const activeSessions = props.sessions.filter((session) => !session.archived);
+  const archivedSessions = props.sessions.filter((session) => session.archived);
   useLayoutEffect(() => {
     if (!activeMenu) return;
     setOpenMenus((current) =>
@@ -225,7 +360,7 @@ export function Sidebar(props: SidebarProps) {
         <div className="sidebar-group sidebar-workspace">
           <div className="sidebar-group-head">
             <span className="sidebar-group-label">Agent 工作台</span>
-            <span className="sidebar-group-count">{props.sessions.length}</span>
+            <span className="sidebar-group-count">{activeSessions.length}</span>
           </div>
           <button
             className={`sidebar-action new-session ${props.newSessionActive ? "active" : ""}`}
@@ -235,83 +370,73 @@ export function Sidebar(props: SidebarProps) {
             <span>新对话</span>
           </button>
           <div className="session-list">
-            {props.sessions.length === 0 && <div className="empty-note">还没有会话</div>}
-            {props.sessions.map((session) => (
-              <div
+            {activeSessions.length === 0 && (
+              <div className="empty-note">
+                {archivedSessions.length ? "没有未归档的会话" : "还没有会话"}
+              </div>
+            )}
+            {activeSessions.map((session) => (
+              <SessionRow
                 key={session.id}
-                className={`session-item ${session.id === props.sessionId ? "selected" : ""}`}
-                onClick={() => props.onSelectSession(session.id)}
+                session={session}
+                selected={session.id === props.sessionId}
+                unread={props.unread[session.id]}
+                onSelect={props.onSelectSession}
+                onRename={props.onRenameSession}
+                onDelete={props.onDeleteSession}
+                onArchive={props.onArchiveSession}
+              />
+            ))}
+          </div>
+          {archivedSessions.length > 0 && (
+            <div
+              className={`sidebar-group archived-group ${archivedOpen ? "open" : ""}`}
+            >
+              <button
+                type="button"
+                className="sidebar-group-head archived-group-head"
+                aria-expanded={archivedOpen}
+                onClick={() => setArchivedOpen((current) => !current)}
               >
-                <div className="session-main">
-                  <div className="session-title">
-                    {props.unread[session.id] && (
-                      <span
-                        className={`session-unread ${props.unread[session.id]}`}
-                        role="img"
-                        title={
-                          props.unread[session.id] === "failed"
-                            ? "执行失败"
-                            : "已完成"
-                        }
-                        aria-label={
-                          props.unread[session.id] === "failed"
-                            ? "执行失败"
-                            : "已完成"
-                        }
-                      />
-                    )}
-                    {session.channel_type === "wechat" && (
-                      <span className="session-channel" title={session.channel_name ?? "微信"}>
-                        微信
-                      </span>
-                    )}
-                    {session.title || "新会话"}
-                  </div>
-                  <div className="session-meta">
-                    {session.busy && (
-                      <span className="session-activity running">忙碌</span>
-                    )}
-                    {sessionTime(session.last_modified)}
-                  </div>
-                </div>
-                <button
-                  className="icon-button subtle session-rename"
-                  title="重命名会话"
-                  aria-label="重命名会话"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    props.onRenameSession(session.id);
-                  }}
-                >
+                <span className="sidebar-group-label">已归档</span>
+                <span className="archived-group-meta">
+                  <span className="sidebar-group-count">
+                    {archivedSessions.length}
+                  </span>
                   <svg
+                    className="archived-chevron"
                     viewBox="0 0 24 24"
-                    width="13"
-                    height="13"
+                    width="12"
+                    height="12"
                     fill="none"
                     stroke="currentColor"
-                    strokeWidth="1.7"
+                    strokeWidth="1.8"
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     aria-hidden="true"
                   >
-                    <path d="M12 20h9" />
-                    <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                    <path d="m9 6 6 6-6 6" />
                   </svg>
-                </button>
-                <button
-                  className="icon-button subtle"
-                  title="删除会话"
-                  aria-label="删除会话"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    props.onDeleteSession(session.id);
-                  }}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
+                </span>
+              </button>
+              {archivedOpen && (
+                <div className="session-list archived-list">
+                  {archivedSessions.map((session) => (
+                    <SessionRow
+                      key={session.id}
+                      session={session}
+                      selected={session.id === props.sessionId}
+                      unread={props.unread[session.id]}
+                      onSelect={props.onSelectSession}
+                      onRename={props.onRenameSession}
+                      onDelete={props.onDeleteSession}
+                      onArchive={props.onArchiveSession}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <SidebarMenu

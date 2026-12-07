@@ -75,7 +75,7 @@ async def test_settings_store_falls_back_to_defaults(tmp_path):
     path.write_text("{broken", "utf-8")
     store = SettingsStore(path)
     settings = await store.get()
-    assert settings.runtime.session_retention_days == 30
+    assert settings.runtime.session_retention_days == 0
 
 
 @pytest.mark.asyncio
@@ -83,7 +83,7 @@ async def test_settings_store_keeps_bad_section_isolated(tmp_path):
     path = tmp_path / "settings.json"
     path.write_text(json.dumps({"runtime": {"session_retention_days": "x"}, "agents": []}), "utf-8")
     settings = await SettingsStore(path).get()
-    assert settings.runtime.session_retention_days == 30
+    assert settings.runtime.session_retention_days == 0
 
 
 @pytest.mark.asyncio
@@ -172,7 +172,7 @@ async def test_seed_ignores_missing_legacy_table(tmp_path, monkeypatch):
     path = tmp_path / "settings.json"
     await SettingsStore(path).ensure_seeded()
     data = json.loads(path.read_text("utf-8"))
-    assert data["runtime"]["session_retention_days"] == 30
+    assert data["runtime"]["session_retention_days"] == 0
 
 
 @pytest.mark.asyncio

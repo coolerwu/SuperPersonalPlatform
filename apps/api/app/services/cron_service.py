@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.db import SessionLocal
 from app.models import CronJob, utcnow
+from app.services import turn_intake
 from app.services.claude_runner import DeliveryRequest, Turn, transcript_path
 from app.services.identifiers import is_canonical_uuid
 
@@ -533,7 +534,7 @@ async def run_due_jobs(
                 if turn is None:
                     continue
                 try:
-                    await registry.submit(turn)
+                    await turn_intake.submit_turn(registry, turn)
                 except Exception:
                     logger.warning(
                         "cron job %s failed to submit turn", job_id, exc_info=True
@@ -569,7 +570,7 @@ async def run_job_now(
             await db.commit()
             await db.refresh(job)
             try:
-                await registry.submit(turn)
+                await turn_intake.submit_turn(registry, turn)
             except Exception as exc:
                 logger.warning(
                     "cron job %s failed to submit turn", job.id, exc_info=True

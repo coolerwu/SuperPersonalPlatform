@@ -23,6 +23,10 @@ from app.services.session_service import cleanup_session_artifacts
 from app.services.tool_artifacts import collect_artifacts
 
 _TITLE_LIMIT = 80
+# Session tag that marks a session archived in the sidebar. The SDK keeps the
+# last tag row per session, so archiving writes this tag and unarchiving
+# clears it (ADR-0008).
+ARCHIVE_TAG = "__hidden"
 # Claude Code writes these two synthetic messages into the transcript when the
 # user stops a turn. They are protocol noise, not conversation: the marker is
 # shown as a system line and the acknowledgement is dropped.
@@ -338,6 +342,7 @@ class SessionCatalog:
                     "last_modified": int(getattr(session, "last_modified", 0) or 0),
                     "channel_name": conversation.display_name if conversation else None,
                     "channel_type": "wechat" if conversation else None,
+                    "archived": getattr(session, "tag", None) == ARCHIVE_TAG,
                 }
             )
         rows.sort(key=lambda item: item["last_modified"], reverse=True)
@@ -383,6 +388,21 @@ class SessionCatalog:
             )
         await asyncio.to_thread(sdk_bridge.rename_session, session_id, title)
 
+    async def set_archived(
+        self, session_id: str, archived: bool, *, agent_id: str | None = None
+    ) -> None:
+        if not is_canonical_uuid(session_id):
+            raise ValueError(f"invalid session id {session_id!r}")
+        if agent_id is not None and not self._owns(agent_id, session_id):
+            raise FileNotFoundError(
+                f"session {session_id} not found for agent {agent_id}"
+            )
+        await asyncio.to_thread(
+            sdk_bridge.tag_session,
+            session_id,
+            ARCHIVE_TAG if archived else None,
+        )
+
     async def delete(self, agent_id: str, session_id: str) -> bool:
         if not self._owns(agent_id, session_id):
             return False
@@ -400,3 +420,18 @@ class SessionCatalog:
         await cleanup_session_artifacts(
             agent_id, session_id, home=self._home, store=self._store
         )
+
+
+async def clear_archive(session_id: str) -> bool:
+    """Drop the archive tag if the session carries it.
+
+    Reads one session's metadata instead of scanning the catalog, so a new
+    turn can cheaply pull its session back into the sidebar.
+    """
+    if not is_canonical_uuid(session_id):
+        return False
+    info = await asyncio.to_thread(sdk_bridge.get_session_info, session_id)
+    if info is None or getattr(info, "tag", None) != ARCHIVE_TAG:
+        return False
+    await asyncio.to_thread(sdk_bridge.tag_session, session_id, None)
+    return True

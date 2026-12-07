@@ -9,7 +9,7 @@ from app.schemas import (
     ChatRequest,
     TurnAcceptedOut,
 )
-from app.services import commands
+from app.services import commands, turn_intake
 from app.services.claude_runner import Turn, transcript_path
 from app.services.identifiers import is_canonical_uuid, valid_agent_id
 from app.services.session_registry import SessionDeletingError
@@ -95,13 +95,14 @@ async def send_message(payload: ChatRequest, request: Request) -> TurnAcceptedOu
     await _validate_session_owner(request, payload.agent_id, payload.session_id)
     registry = _registry(request)
     try:
-        turn_id = await registry.submit(
+        turn_id = await turn_intake.submit_turn(
+            registry,
             Turn(
                 session_id=payload.session_id,
                 agent_id=payload.agent_id,
                 prompt=content,
                 source="manual",
-            )
+            ),
         )
     except SessionDeletingError as exc:
         raise HTTPException(

@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 
 from app.auth import require_auth
 from app.schemas import (
+    SessionArchiveIn,
     SessionSummaryOut,
     SessionTasksOut,
     TranscriptMessageOut,
@@ -270,6 +271,27 @@ async def delete_session(session_id: str, agent_id: str, request: Request) -> di
             if finish is not None:
                 finish(session_id)
     return {"deleted": True}
+
+
+@router.post("/sessions/{session_id}/archive")
+async def archive_session(
+    session_id: str,
+    payload: SessionArchiveIn,
+    request: Request,
+    agent_id: str,
+) -> dict[str, bool]:
+    catalog = _catalog(request)
+    if payload.archived:
+        registry = getattr(request.app.state, "registry", None)
+        if registry is not None and registry.is_busy(session_id):
+            raise HTTPException(status_code=409, detail="session has an active turn")
+    try:
+        await catalog.set_archived(session_id, payload.archived, agent_id=agent_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="invalid session id") from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="session not found") from exc
+    return {"archived": payload.archived}
 
 
 @router.post("/sessions/{session_id}/rename")

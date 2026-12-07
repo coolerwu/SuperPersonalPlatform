@@ -7,6 +7,7 @@
 **Agent** — 平台里的一个对话角色：名称、instructions、Provider、状态、权限档位和独立工作区。`default` 是内置助手。
 **Agent 工作区** — `workspaces/<agent_id>/`，SDK 进程的 cwd；附件、截图与产物都在这里。受限 Agent 的文件工具只能访问这里。
 **会话（session）** — 一个 SDK 会话 UUID；transcript 存在 `claude/projects/<agent_id>/<uuid>.jsonl`。平台不建会话表。
+**归档会话（archived session）** — 用户主动从侧栏主列表收起的会话；数据完整保留、可随时恢复，与删除不同。归档会话收到新消息（网页、渠道或定时）时自动取消归档。不要与 Agent 的「归档」状态混用。
 **turn** — 一次用户输入到 Agent 回复结束的执行单元。同一会话的 turn 串行，不同会话并发。
 **租约（`running_sessions`）** — turn 开始时写入的运行时记录。`has_turn=1` 表示有 turn 在跑（服务重启时 resume）；`has_turn=0` 只保留后台任务或已结束任务的状态。
 **注入轮（injected turn）** — 来源不是人工输入（通知、peer、channel）的 turn，不进入当前轮的展示。

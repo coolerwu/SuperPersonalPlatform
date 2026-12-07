@@ -8,7 +8,7 @@ from sqlalchemy import delete, select
 
 from app.db import SessionLocal, engine, init_db
 from app.models import ChannelDelivery, ChannelInbound
-from app.services import channel_delivery, commands
+from app.services import channel_delivery, commands, session_catalog
 from app.services.channel_intake import (
     claim_inbound,
     inbound_seen,
@@ -514,6 +514,26 @@ async def test_ingest_creates_a_queued_delivery_before_turn_starts():
         assert row.external_id == "wx-1"
     finally:
         await _cleanup("ch1", ["pre-1"])
+
+
+@pytest.mark.asyncio
+async def test_ingest_clears_the_session_archive(monkeypatch):
+    await init_db()
+    cleared = []
+
+    async def fake_clear(session_id):
+        cleared.append(session_id)
+        return True
+
+    monkeypatch.setattr(session_catalog, "clear_archive", fake_clear)
+    store = FakeStore()
+    registry = FakeRegistry()
+    try:
+        result = await _ingest(store, registry, message_ids=["archive-1"])
+        assert result.session_id
+        assert cleared == [result.session_id]
+    finally:
+        await _cleanup("ch1", ["archive-1"])
 
 
 @pytest.mark.asyncio

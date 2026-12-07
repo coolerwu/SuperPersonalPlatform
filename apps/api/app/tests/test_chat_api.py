@@ -2,7 +2,7 @@ import functools
 
 import pytest
 
-from app.services import commands
+from app.services import commands, session_catalog
 from app.services.claude_runner import transcript_path
 from app.services.session_registry import InterruptResult, SessionDeletingError
 from app.services.turn_stream import TurnStream
@@ -65,19 +65,38 @@ class RecordingRegistry:
 
 
 class RecordingCatalog:
-    def __init__(self, *, deleted=True, messages=None, earlier=None, rename_error=None):
+    def __init__(
+        self,
+        *,
+        deleted=True,
+        messages=None,
+        earlier=None,
+        rename_error=None,
+        set_archive_error=None,
+    ):
         self.deleted = deleted
         self.rows = messages or []
         self.earlier_rows = earlier or []
         self.rename_error = rename_error
+        self.set_archive_error = set_archive_error
         self.deleted_ids = []
         self.message_calls = []
         self.earlier_calls = []
         self.rename_calls = []
+        self.archive_calls = []
+        self.list_rows = []
 
     async def delete(self, agent_id, session_id):
         self.deleted_ids.append((agent_id, session_id))
         return self.deleted
+
+    async def list_sessions(self, agent_id):
+        return self.list_rows
+
+    async def set_archived(self, session_id, archived, *, agent_id=None):
+        self.archive_calls.append((session_id, archived, agent_id))
+        if self.set_archive_error is not None:
+            raise self.set_archive_error
 
     async def messages(self, session_id, *, agent_id=None):
         self.message_calls.append((session_id, agent_id))
@@ -700,3 +719,109 @@ def test_cancel_queued_turn_without_registry_is_503(client):
         f"/api/sessions/{SESSION_ID}/turns/turn-2/cancel"
     )
     assert response.status_code == 503
+
+
+def test_session_list_includes_archived_flag(client, fake_registry):
+    catalog = RecordingCatalog()
+    catalog.list_rows = [
+        {"id": "s1", "title": "archived", "last_modified": 2, "archived": True},
+        {"id": "s2", "title": "active", "last_modified": 1, "archived": False},
+    ]
+    client.app.state.session_catalog = catalog
+    response = client.get("/api/agents/default/sessions")
+    assert response.status_code == 200
+    assert [(row["id"], row["archived"]) for row in response.json()] == [
+        ("s1", True),
+        ("s2", False),
+    ]
+
+
+def test_archive_and_unarchive_session(client, fake_registry):
+    catalog = RecordingCatalog()
+    client.app.state.session_catalog = catalog
+    response = client.post(
+        f"/api/sessions/{SESSION_ID}/archive?agent_id=default",
+        json={"archived": True},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"archived": True}
+
+    fake_registry.busy = True
+    response = client.post(
+        f"/api/sessions/{SESSION_ID}/archive?agent_id=default",
+        json={"archived": False},
+    )
+    assert response.status_code == 200
+    assert catalog.archive_calls == [
+        (SESSION_ID, True, "default"),
+        (SESSION_ID, False, "default"),
+    ]
+
+
+def test_archive_rejects_busy_session(client, fake_registry):
+    catalog = RecordingCatalog()
+    client.app.state.session_catalog = catalog
+    fake_registry.busy = True
+    response = client.post(
+        f"/api/sessions/{SESSION_ID}/archive?agent_id=default",
+        json={"archived": True},
+    )
+    assert response.status_code == 409
+    assert catalog.archive_calls == []
+
+
+def test_archive_missing_or_invalid_session(client, fake_registry):
+    catalog = RecordingCatalog(set_archive_error=FileNotFoundError("missing"))
+    client.app.state.session_catalog = catalog
+    response = client.post(
+        f"/api/sessions/{SESSION_ID}/archive?agent_id=default",
+        json={"archived": True},
+    )
+    assert response.status_code == 404
+
+    catalog.set_archive_error = ValueError("bad")
+    response = client.post(
+        f"/api/sessions/{SESSION_ID}/archive?agent_id=default",
+        json={"archived": True},
+    )
+    assert response.status_code == 400
+
+
+def test_send_message_clears_archive(client, fake_registry, monkeypatch):
+    calls = []
+
+    async def fake_clear(session_id):
+        calls.append(session_id)
+        return True
+
+    monkeypatch.setattr(session_catalog, "clear_archive", fake_clear)
+    response = client.post(
+        "/api/chat/messages",
+        json={
+            "agent_id": "default",
+            "session_id": SESSION_ID,
+            "content": "hi",
+        },
+    )
+    assert response.status_code == 201
+    assert calls == [SESSION_ID]
+    assert len(fake_registry.turns) == 1
+
+
+def test_send_message_survives_archive_clear_failure(
+    client, fake_registry, monkeypatch
+):
+    async def boom(session_id):
+        raise OSError("disk")
+
+    monkeypatch.setattr(session_catalog, "clear_archive", boom)
+    response = client.post(
+        "/api/chat/messages",
+        json={
+            "agent_id": "default",
+            "session_id": SESSION_ID,
+            "content": "hi",
+        },
+    )
+    assert response.status_code == 201
+    assert len(fake_registry.turns) == 1

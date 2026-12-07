@@ -71,7 +71,7 @@ npm run dev
 | `APP_HOME` | 配置与数据根目录 | `~/.super-personal-platform` |
 | `APP_AUTH_TOKEN` | 单用户访问 token | `dev-token` |
 | `LLM_BASE_URL` / `LLM_API_KEY` / `LLM_MODEL` | 首次种子：Provider 端点（自动补 `/anthropic`）、密钥、模型 | DeepSeek 端点 / 空 / `deepseek-v4-flash` |
-| `SESSION_RETENTION_DAYS` | 首次种子：会话保留天数（0 写成 36500） | `30` |
+| `SESSION_RETENTION_DAYS` | 首次种子：会话保留天数（0 写成 36500，默认不清理） | `0` |
 | `RUN_TIMEOUT_SECONDS` | 单个 turn 总超时 | `900` |
 | `BROWSER_CONCURRENCY` | 跨 session 并发上限，同时是浏览器标签页上限 | `5` |
 | `BROWSER_IDLE_SECONDS` | 浏览器空闲回收秒数 | `300` |
@@ -84,7 +84,7 @@ npm run dev
 
 ## 现行能力概览
 
-- **Chat**：流式输出、历史会话、停止、运行中排队追问（可单条撤回）、Markdown/公式渲染、附件、整条与划词引用、语音输入；刷新时同进程重放当前轮缓冲，SSE 断线按事件序号续传。
+- **Chat**：流式输出、历史会话与归档（归档会话收进侧栏底部折叠分组，收到新消息自动恢复）、停止、运行中排队追问（可单条撤回）、Markdown/公式渲染、附件、整条与划词引用、语音输入；刷新时同进程重放当前轮缓冲，SSE 断线按事件序号续传。
 - **多 Agent**：每个 Agent 独立工作区、会话目录、instructions、Provider、权限档位与可选的单轮最大轮数；`active` / `paused` / `archived` 三种状态。
 - **聊天可观测性**：刷新后可在「执行过程」里懒加载查看子 Agent 的完整记录；后台任务可单独停止；输入框上方显示当前会话的上下文用量。
 - **工具页**：内置工具、MCP、技能与插件都来自运行时；MCP 状态优先显示活跃会话的实时结果，连接失败的 server 可在页面上重连。

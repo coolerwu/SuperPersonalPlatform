@@ -166,6 +166,13 @@ export type SessionSummary = {
   channel_type: string | null;
   channel_name: string | null;
   busy: boolean;
+  archived: boolean;
+};
+
+/** The conversation a composer action belongs to; empty id means a new chat. */
+export type SessionTarget = {
+  agentId: string;
+  sessionId: string;
 };
 
 export type MessageArtifact = {

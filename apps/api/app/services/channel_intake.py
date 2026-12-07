@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.db import SessionLocal
 from app.models import ChannelDelivery, ChannelInbound
-from app.services import channel_delivery
+from app.services import channel_delivery, turn_intake
 from app.services.claude_runner import DeliveryRequest, Turn, transcript_path
 from app.services.commands import (
     HELP_TEXT,
@@ -460,7 +460,8 @@ async def ingest(
                 session_id=conversation.session_id,
             )
             await db.commit()
-        await registry.submit(
+        await turn_intake.submit_turn(
+            registry,
             Turn(
                 session_id=conversation.session_id,
                 agent_id=agent.id,
@@ -471,7 +472,7 @@ async def ingest(
                     external_id=external_id,
                     delivery_id=delivery_id,
                 ),
-            )
+            ),
         )
         submitted = True
         # The turn is already submitted, so a bookkeeping failure here must not

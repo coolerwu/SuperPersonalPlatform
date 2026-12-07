@@ -295,6 +295,11 @@ class SessionSummaryOut(BaseModel):
     channel_type: str | None = None
     channel_name: str | None = None
     busy: bool = False
+    archived: bool = False
+
+
+class SessionArchiveIn(BaseModel):
+    archived: bool = True
 
 
 class TranscriptMessageOut(BaseModel):

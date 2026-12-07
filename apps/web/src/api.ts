@@ -254,6 +254,11 @@ export const api = {
       `/api/sessions/${encodeURIComponent(sessionId)}/rename?agent_id=${encodeURIComponent(agentId)}`,
       { method: "POST", body: JSON.stringify({ title }) },
     ),
+  setSessionArchived: (sessionId: string, agentId: string, archived: boolean) =>
+    request<{ archived: boolean }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/archive?agent_id=${encodeURIComponent(agentId)}`,
+      { method: "POST", body: JSON.stringify({ archived }) },
+    ),
   deleteSession: (sessionId: string, agentId: string) =>
     request<{ deleted: boolean }>(
       `/api/sessions/${encodeURIComponent(sessionId)}?agent_id=${encodeURIComponent(agentId)}`,

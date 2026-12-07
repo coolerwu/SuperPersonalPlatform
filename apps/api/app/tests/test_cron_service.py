@@ -7,6 +7,7 @@ import pytest
 
 from app.db import SessionLocal
 from app.models import CronJob, utcnow
+from app.services import session_catalog
 from app.services.claude_runner import DeliveryRequest, transcript_path
 from app.services.cron_service import (
     CronBusy,
@@ -205,6 +206,23 @@ async def test_manual_run_submits_without_changing_schedule(client) -> None:
     assert len(registry.turns) == 1
     assert registry.turns[0].source == "cron"
     assert registry.turns[0].session_id == session_id
+
+
+async def test_manual_run_clears_the_session_archive(client, monkeypatch) -> None:
+    cleared = []
+
+    async def fake_clear(session_id):
+        cleared.append(session_id)
+        return True
+
+    monkeypatch.setattr(session_catalog, "clear_archive", fake_clear)
+    now = utcnow()
+    session_id = str(uuid.uuid4())
+    job_id = await _make_job(next_run_at=now + timedelta(days=1), session_id=session_id)
+    store, registry = _store(), FakeRegistry()
+
+    await run_job_now(job_id, store=store, registry=registry)
+    assert cleared == [session_id]
 
 
 async def test_missing_transcript_regenerates_session_id(client) -> None:

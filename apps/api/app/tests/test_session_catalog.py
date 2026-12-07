@@ -33,13 +33,14 @@ class FakeStore:
         return self.raw
 
 
-def _session(session_id="s1", summary="hi", last_modified=10, cwd=None):
+def _session(session_id="s1", summary="hi", last_modified=10, cwd=None, tag=None):
     return SimpleNamespace(
         session_id=session_id,
         summary=summary,
         last_modified=last_modified,
         first_prompt=summary,
         cwd=str(cwd) if cwd is not None else None,
+        tag=tag,
     )
 
 
@@ -913,3 +914,97 @@ async def test_messages_merge_compact_event_into_one_note(monkeypatch):
         ("assistant", "ok"),
     ]
     assert rows[0]["variant"] == "compaction"
+
+
+@pytest.mark.asyncio
+async def test_list_sessions_maps_archive_tag(tmp_path, monkeypatch):
+    workspace = tmp_path / "workspaces" / "default"
+    monkeypatch.setattr(
+        sdk_bridge,
+        "list_sessions",
+        lambda directory=None: [
+            _session("s1", "archived", 10, workspace, tag=session_catalog.ARCHIVE_TAG),
+            _session("s2", "active", 20, workspace),
+            _session("s3", "other tag", 30, workspace, tag="experiment"),
+        ],
+    )
+    catalog = session_catalog.SessionCatalog(FakeStore(), home=tmp_path)
+    rows = await catalog.list_sessions("default")
+    assert [(row["id"], row["archived"]) for row in rows] == [
+        ("s3", False),
+        ("s2", False),
+        ("s1", True),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_set_archived_writes_tag_scoped_to_agent(tmp_path, monkeypatch):
+    path = transcript_path(SESSION_ID, "default", home=tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text("{}", "utf-8")
+    calls = []
+    monkeypatch.setattr(
+        sdk_bridge,
+        "tag_session",
+        lambda session_id, tag: calls.append((session_id, tag)),
+    )
+    catalog = session_catalog.SessionCatalog(FakeStore(), home=tmp_path)
+    await catalog.set_archived(SESSION_ID, True, agent_id="default")
+    await catalog.set_archived(SESSION_ID, False, agent_id="default")
+    assert calls == [
+        (SESSION_ID, session_catalog.ARCHIVE_TAG),
+        (SESSION_ID, None),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_set_archived_rejects_unknown_or_invalid_session(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        sdk_bridge,
+        "tag_session",
+        lambda session_id, tag: calls.append((session_id, tag)),
+    )
+    catalog = session_catalog.SessionCatalog(FakeStore(), home=tmp_path)
+    with pytest.raises(FileNotFoundError):
+        await catalog.set_archived(SESSION_ID, True, agent_id="default")
+    with pytest.raises(ValueError):
+        await catalog.set_archived("not-a-uuid", True)
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_clear_archive_clears_only_archived_sessions(monkeypatch):
+    tags = []
+    monkeypatch.setattr(
+        sdk_bridge,
+        "get_session_info",
+        lambda session_id: SimpleNamespace(tag=session_catalog.ARCHIVE_TAG),
+    )
+    monkeypatch.setattr(
+        sdk_bridge,
+        "tag_session",
+        lambda session_id, tag: tags.append((session_id, tag)),
+    )
+    assert await session_catalog.clear_archive(SESSION_ID) is True
+    assert tags == [(SESSION_ID, None)]
+
+
+@pytest.mark.asyncio
+async def test_clear_archive_leaves_other_tags_alone(monkeypatch):
+    tags = []
+    monkeypatch.setattr(
+        sdk_bridge,
+        "get_session_info",
+        lambda session_id: SimpleNamespace(tag="experiment"),
+    )
+    monkeypatch.setattr(
+        sdk_bridge,
+        "tag_session",
+        lambda session_id, tag: tags.append((session_id, tag)),
+    )
+    assert await session_catalog.clear_archive(SESSION_ID) is False
+    monkeypatch.setattr(sdk_bridge, "get_session_info", lambda session_id: None)
+    assert await session_catalog.clear_archive(SESSION_ID) is False
+    assert await session_catalog.clear_archive("not-a-uuid") is False
+    assert tags == []

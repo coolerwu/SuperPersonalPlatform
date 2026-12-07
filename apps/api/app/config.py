@@ -61,9 +61,11 @@ class Settings(BaseSettings):
     # Claude Code owns transcript retention: the platform writes this value as
     # ``cleanupPeriodDays`` into the runtime ``claude/settings.json`` and does
     # not scan transcripts itself. 0 means "keep"; Claude requires at least one
-    # day, so 0 is written as a very long period. A startup check keeps
-    # ``claude_client_ttl_seconds`` shorter than this window.
-    session_retention_days: int = 30
+    # day, so 0 is written as a very long period. Archiving promises that a
+    # session survives until the user deletes it, so keep is the default. A
+    # startup check keeps ``claude_client_ttl_seconds`` shorter than this
+    # window.
+    session_retention_days: int = 0
 
     # Cron jobs run inside the API process. The tick only needs to be shorter
     # than the smallest supported interval (one minute).

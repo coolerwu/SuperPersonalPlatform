@@ -12,12 +12,12 @@
 - 同进程刷新会在数秒内通过 `current_turn_id` 重放当前轮缓冲；SSE 断线按事件序号自动续传，进程重启才丢失，历史从 transcript 重建。运行中排队的追问按提交顺序显示「排队中 N/M」，可通过 `POST /api/sessions/{uuid}/turns/{turn_id}/cancel` 单独撤回；`/stop` 仍一次取消当前与全部排队。
 - turn 进入终态（完成/失败/取消）后按 turn id 清理未被历史内容匹配上的乐观用户行，避免上下文压缩后历史从压缩摘要开始、内容匹配失效时该行残留在回答下面；断线期间错过 `turn_end` 的轮次在重连探活确认结束后同样清理。SSE 事件带递增 id，`GET /api/sessions/{uuid}/stream?turn_id=...&after=N` 从下标 N（含）开始回放；客户端断线先查 `GET /api/sessions/{uuid}/turn?turn_id=...` 判断该轮是否仍可订阅，再按序号重连。
 - 每条出站 prompt 以字典消息发送、带平台生成的 uuid 和 `origin=human`；`turn_end` 只由 `user_message_uuid(s)` 命中该 uuid 的 result 触发，注入轮或内部结果不结束当前轮；未归属的 result（旧 CLI、本地命令）回退到 origin 判断（None/human 视为本轮）。prompt 被吸收进注入轮时，其 result 仍凭 uuid 归属。
-- 停止时前端冻结当前实时内容，历史已落盘则收敛为历史行，否则显示「已停止」行。切走会话或页面不可见时轮次完成/失败会在侧栏记未读点并在标签标题显示计数（仅内存）。侧栏会话行提供重命名弹窗，调用现有 rename 接口。
+- 停止时前端冻结当前实时内容，历史已落盘则收敛为历史行，否则显示「已停止」行。切走会话或页面不可见时轮次完成/失败会在侧栏记未读点并在标签标题显示计数（仅内存）。侧栏会话行提供重命名弹窗，调用现有 rename 接口。会话归档：列表每行带 `archived`，归档/取消归档走 `POST /api/sessions/{uuid}/archive`（忙碌会话归档返回 409），已归档会话收进侧栏底部默认折叠的「已归档」分组，可打开继续对话；网页、渠道、定时的新 turn 入队时自动取消归档（重启恢复除外）。
 - 命令面板：`GET /api/chat/slash-commands?agent_id=...` 返回 Claude Code init frame 的 `slash_commands`（排除终端绑定与平台重名项）；平台只处理自己实现的五个命令，其余裸命令只有出现在该列表里才作为普通消息转发给 Agent，未知命令回复当前可用列表。
-- 附件：保存到 `workspaces/<agent_id>/uploads/`，单文件 10 MB；图片浏览器端缩到最长边 1600 px；消息里写文件名、相对工作区路径（`uploads/<name>`）和字节数，Agent 用文件工具按 SDK cwd 解析；旧 transcript 的 `/uploads/<name>` 兼容解析。
+- 附件：保存到 `workspaces/<agent_id>/uploads/`，单文件 10 MB；图片浏览器端缩到最长边 1600 px；消息里写文件名、相对工作区路径（`uploads/<name>`）和字节数，Agent 用文件工具按 SDK cwd 解析；旧 transcript 的 `/uploads/<name>` 兼容解析。手机端附件 chip 与执行过程路径 chip 可收缩、文件名限宽 160px（桌面 260px），消息滚动区不横向拖动。
 - 产物：Agent 回复里的相对图片/文件链接按当前 Agent 工作区解析，经 `GET /api/agents/{agent_id}/files/{path}` 读取（可执行类型强制下载）；assistant 消息附带「产物」列表，来自 tool_use 的 `file_path` 与截图类工具 `filename`，实时事件 `tool_call.artifact`，工作区外路径不展示。回复末尾「产物」使用响应式网格：文本文件是整行宽度的文档卡片（高度约半屏、超出在卡片内滚动），通过 `GET /api/agents/{agent_id}/file-preview/{path}` 读取（扩展名白名单、512 KB 截断、UTF-8 解码），`.md` 按 Markdown 渲染、其他文本原样滚动；图片是方块缩略图，PDF/Office/压缩包显示类型图标；预览缓存在页面内。
 - 消息操作支持整条复制/引用，也支持在单条消息内选中片段后划词引用；聊天页不显示顶部标题栏，手机端聊天视图顶栏只保留菜单按钮。回复中的 `markdown`/`md`/`text`/`txt`/`plaintext`/`log` 围栏自动换行，其他代码围栏保持横向滚动。
-- 语音输入：配置页「语音识别」用全局 DeepSeek API Key；输入框麦克风按钮录音后上传 `/api/asr/transcribe`，后端 ffmpeg 转 16 kHz 单声道 WAV 再调 DeepSeek ASR；录音时输入框位置显示实时波形与计时，右侧「取消」丢弃录音、「终止」把文字放进草稿、「发送」立即发出；转写与发送期间输入框显示加载状态，提示以输入框上方临时 tips 展示；已有草稿不会隐式发送，120 秒自动停止按终止处理；单次最长 120 秒，音频不落盘；生产机已装 ffmpeg，本地需自行安装。
+- 语音输入：配置页「语音识别」用全局 DeepSeek API Key；输入框麦克风按钮录音后上传 `/api/asr/transcribe`，后端 ffmpeg 转 16 kHz 单声道 WAV 再调 DeepSeek ASR；录音时输入框位置显示实时波形与计时，右侧「取消」丢弃录音、「终止」把文字放进草稿、「发送」立即发出；转写与发送期间输入框显示加载状态，提示以输入框上方临时 tips 展示；已有草稿不会隐式发送，120 秒自动停止按终止处理；单次最长 120 秒，音频不落盘；生产机已装 ffmpeg，本地需自行安装。录音与转写结果归属发起录音的会话：录音中切换会话会取消录音并提示，转写中切换则把文字追加进发起会话草稿（落点不是当前会话时在页面底部给出去向提示），「停止并发送」只发送到发起会话；发起会话不存在时丢弃并提示。
 
 ## 后台任务与会话任务区
 
