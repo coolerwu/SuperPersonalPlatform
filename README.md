@@ -144,7 +144,7 @@ systemctl --user restart agent-command-center.service
 curl --noproxy '*' http://127.0.0.1:8888/api/health
 ```
 
-同样的事也可以从开发机执行：`./deploy/prod.sh pull|install|restart|status|health|smoke-archive|logs [n]`。脚本通过 ssh 在生产机跑对应命令，健康检查与 `smoke-archive` 在目标机读取 token、不会打印；`smoke-archive` 会临时归档一个空闲会话、核对列表状态后取消归档并还原原状。若要允许 Agent 直接执行这些操作，需要在仓库根建 `.claude/settings.json`（由用户维护，Agent 不能改自己的权限配置）：
+同样的事也可以从开发机执行：`./deploy/prod.sh pull|install|restart|status|health|retention [天]|smoke-archive|logs [n]`。脚本通过 ssh 在生产机跑对应命令，健康检查、`retention` 与 `smoke-archive` 在目标机读取 token、不会打印；`retention` 不带参数读取会话保留期，带天数时写入（0 为不清理）；`smoke-archive` 会临时归档一个空闲会话、核对列表状态后取消归档并还原原状。若要允许 Agent 直接执行这些操作，需要在仓库根建 `.claude/settings.json`（由用户维护，Agent 不能改自己的权限配置）：
 
 ```json
 {

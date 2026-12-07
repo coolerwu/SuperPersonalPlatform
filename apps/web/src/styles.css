@@ -4756,12 +4756,13 @@ textarea {
 
 .pearl .sidebar-action.new-session {
   justify-content: center;
-  height: 36px;
-  margin: 2px 0 6px;
+  height: 44px;
+  margin: 4px 0 8px;
   padding: 0 14px;
   border-radius: 999px;
   background: linear-gradient(120deg, #0fb5a6, #7a6cff);
   color: #fff;
+  font-size: 14px;
   font-weight: 600;
   box-shadow: 0 8px 22px rgba(122, 108, 255, 0.28);
 }
@@ -4769,12 +4770,24 @@ textarea {
 .pearl .sidebar-action.new-session .sidebar-action-icon {
   width: auto;
   color: #fff;
+  font-size: 16px;
 }
 
 .pearl .sidebar-action.new-session:hover,
 .pearl .sidebar-action.new-session.active {
   background: linear-gradient(120deg, #0aa093, #6a5cf0);
   color: #fff;
+}
+
+@media (max-width: 860px) {
+  .pearl .sidebar-action.new-session {
+    height: 48px;
+    font-size: 15px;
+  }
+
+  .pearl .sidebar-action.new-session .sidebar-action-icon {
+    font-size: 18px;
+  }
 }
 
 .pearl .session-item {

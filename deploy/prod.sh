@@ -7,6 +7,7 @@
 #   ./deploy/prod.sh restart        restart the user service and report state
 #   ./deploy/prod.sh status         service state and checked-out commit
 #   ./deploy/prod.sh health         authenticated /api/health (token stays on host)
+#   ./deploy/prod.sh retention [d]  read session retention; with d, set it (0 = keep)
 #   ./deploy/prod.sh smoke-archive  archive/unarchive one live session, then restore it
 #   ./deploy/prod.sh logs [n]       last n journal lines (default 100)
 #
@@ -32,6 +33,28 @@ case "${1:-}" in
     ;;
   health)
     ssh "$HOST" 'tok=$(grep -m1 "^APP_AUTH_TOKEN=" ~/.super-personal-platform/.env | cut -d= -f2-); curl -s --noproxy "*" -H "Cookie: acc_auth=$tok" http://127.0.0.1:8888/api/health; echo'
+    ;;
+  retention)
+    DAYS="${2:-}"
+    if [ -n "$DAYS" ]; then
+      case "$DAYS" in
+        *[!0-9]*) echo "retention days must be a non-negative integer" >&2; exit 1 ;;
+      esac
+    fi
+    ssh "$HOST" "DAYS='$DAYS' bash -s" <<'REMOTE'
+set -euo pipefail
+tok=$(grep -m1 '^APP_AUTH_TOKEN=' ~/.super-personal-platform/.env | cut -d= -f2-)
+if [ -z "$tok" ]; then echo "APP_AUTH_TOKEN missing on host" >&2; exit 1; fi
+if [ -n "${DAYS:-}" ]; then
+  curl -s --noproxy "*" -X PUT -H "Cookie: acc_auth=$tok" \
+    -H "Content-Type: application/json" \
+    -d "{\"session_retention_days\":$DAYS}" \
+    http://127.0.0.1:8888/api/settings
+else
+  curl -s --noproxy "*" -H "Cookie: acc_auth=$tok" http://127.0.0.1:8888/api/settings
+fi
+echo
+REMOTE
     ;;
   smoke-archive)
     ssh "$HOST" 'bash -s' <<'REMOTE'

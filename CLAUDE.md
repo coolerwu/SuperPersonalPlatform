@@ -49,7 +49,7 @@
 ### 部署与清理
 
 - 生产：宿主机 systemd 用户服务 + venv + SQLite，单进程 8888；FastAPI 直接托管 `apps/web/dist`。见 ADR-0006。
-- 清理：Claude Code 按其 `cleanupPeriodDays` 清理 transcript；平台把 `runtime.session_retention_days`（默认 0 表示不清理，写成 36500；用户可在设置页改为 1–3650 天）同步到运行时 `claude/settings.json`，不跑扫描或删除任务。手动删除会话走 SDK `delete_session` 并尽力清理产物（截图、投递、渠道绑定）；渠道绑定指向已删除会话时，下一条入站自动新建会话并清掉旧投递行；`claude/` 下 auto memory 保留。
+- 清理：Claude Code 按其 `cleanupPeriodDays` 清理 transcript；平台把 `runtime.session_retention_days`（默认 0 表示不清理，写成 36500；用户可在设置页改为 1–3650 天）同步到运行时 `claude/settings.json`，不跑扫描或删除任务。该值同时是 Claude Code 的全局清理窗口，正数保留期也作用于归档会话（清理不看归档 tag）。手动删除会话走 SDK `delete_session` 并尽力清理产物（截图、投递、渠道绑定）；渠道绑定指向已删除会话时，下一条入站自动新建会话并清掉旧投递行；`claude/` 下 auto memory 保留。
 - 运行时目录 `~/.super-personal-platform/`：`claude/`（含 `skills/`、`plugins/`、`settings.json`、`CLAUDE.md`）、`workspaces/<agent>/`（含 Agent 记忆 `CLAUDE.md`）、`knowledge/`、`tmp/`、`data/{settings.json, app.db, market.db, knowledge_sync_state.json, knowledge_deck.json, trade-journal.jsonl, allocation.json, allocation-ledger.jsonl, browser_state.json, backtests/}`、`.env`。
 
 ## 运行约定
