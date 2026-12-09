@@ -126,6 +126,12 @@ def test_restricted_allowed_tools_include_whitelist_and_mcp(tmp_path):
     without = agent_guard.build_restricted_allowed_tools(maps_enabled=False)
     assert "mcp__amap" not in without
     assert "mcp__browser" in without
+    assert "mcp__knowledge" not in without
+
+    with_knowledge = agent_guard.build_restricted_allowed_tools(
+        maps_enabled=False, knowledge_enabled=True
+    )
+    assert "mcp__knowledge" in with_knowledge
 
 
 def test_installed_mcp_server_names_reads_plugin_manifests(tmp_path):

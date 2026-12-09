@@ -1433,6 +1433,93 @@ async def test_restricted_agent_uses_dont_ask_and_workspace_guard(tmp_path):
     assert decision["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
+def test_config_fingerprint_includes_knowledge():
+    agent = make_agent()
+    off = claude_runner._config_fingerprint(agent)
+    agent.knowledge = True
+    on = claude_runner._config_fingerprint(agent)
+    assert off != on
+
+
+@pytest.mark.asyncio
+async def test_knowledge_toggle_mounts_server_and_allows_tools(tmp_path):
+    await init_db()
+    captured = []
+    agent = make_agent()
+    agent.knowledge = True
+    runner = ClaudeTurnRunner(
+        store=FakeStore(agent),
+        home=tmp_path,
+        client_factory=lambda options: captured.append(options)
+        or FakeClient([ResultMessage()]),
+    )
+    await runner.run(make_turn(), TurnStream())
+
+    servers = captured[0].mcp_servers
+    assert servers["knowledge"]["type"] == "sdk"
+    assert servers["knowledge"]["name"] == "knowledge"
+    assert "mcp__knowledge__list" in captured[0].allowed_tools
+    assert "mcp__knowledge__read" in captured[0].allowed_tools
+    assert "mcp__knowledge__search" in captured[0].allowed_tools
+    assert "mcp__knowledge__create" in captured[0].allowed_tools
+    assert "mcp__knowledge__update" in captured[0].allowed_tools
+
+
+@pytest.mark.asyncio
+async def test_knowledge_is_off_by_default(tmp_path):
+    await init_db()
+    captured = []
+    runner = ClaudeTurnRunner(
+        store=FakeStore(make_agent()),
+        home=tmp_path,
+        client_factory=lambda options: captured.append(options)
+        or FakeClient([ResultMessage()]),
+    )
+    await runner.run(make_turn(), TurnStream())
+
+    assert "knowledge" not in captured[0].mcp_servers
+    assert not any(
+        name.startswith("mcp__knowledge") for name in captured[0].allowed_tools
+    )
+
+
+@pytest.mark.asyncio
+async def test_restricted_agent_with_knowledge_whitelists_server(tmp_path):
+    await init_db()
+    captured = []
+    agent = make_agent()
+    agent.access = "workspace"
+    agent.knowledge = True
+    runner = ClaudeTurnRunner(
+        store=FakeStore(agent),
+        home=tmp_path,
+        client_factory=lambda options: captured.append(options)
+        or FakeClient([ResultMessage()]),
+    )
+    await runner.run(make_turn(), TurnStream())
+
+    assert captured[0].mcp_servers["knowledge"]["type"] == "sdk"
+    assert "mcp__knowledge" in captured[0].allowed_tools
+
+
+@pytest.mark.asyncio
+async def test_restricted_agent_without_knowledge_omits_server(tmp_path):
+    await init_db()
+    captured = []
+    agent = make_agent()
+    agent.access = "workspace"
+    runner = ClaudeTurnRunner(
+        store=FakeStore(agent),
+        home=tmp_path,
+        client_factory=lambda options: captured.append(options)
+        or FakeClient([ResultMessage()]),
+    )
+    await runner.run(make_turn(), TurnStream())
+
+    assert "knowledge" not in captured[0].mcp_servers
+    assert "mcp__knowledge" not in captured[0].allowed_tools
+
+
 def test_sandbox_available_platforms(monkeypatch):
     monkeypatch.setattr(claude_runner.sys, "platform", "darwin")
     assert claude_runner._sandbox_available() is True

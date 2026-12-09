@@ -16,7 +16,7 @@
 **轮次（round）** — turn 内的一次模型响应及其发起的工具批次；同一轮可包含多个并行工具调用。与 turn 的区别：turn 以用户输入开头、以回复结束，轮次是 turn 内的执行步骤。
 **执行过程（run trace）** — assistant 气泡里折叠展示的思考与工具调用轨迹，按轮次分组；不是回复正文。
 **后台任务（session task）** — turn 结束后仍在运行的 Task 工具任务，由会话级任务区展示，事件走会话级 SSE。
-**配置指纹** — 缓存 client 的配置摘要（instructions、Provider、权限档位、全局规则与 Agent 记忆的 mtime/size、插件与技能状态）。指纹变化后下一轮重建 client。
+**配置指纹** — 缓存 client 的配置摘要（instructions、Provider、权限档位、单轮最大轮数、知识库工具开关、全局规则与 Agent 记忆的 mtime/size、插件与技能状态）。指纹变化后下一轮重建 client。
 
 ## 输入与渠道
 
@@ -34,11 +34,12 @@
 **平台业务工具（`platform_tools`）** — 回测、行情、交易记录、资产配置、缠论共 19 个工具，经进程内 MCP server 以 `mcp__platform_tools__*` 暴露。
 **浏览器工具（`browser`）** — 平台进程内的 Playwright MCP server，`mcp__browser__*`；每个会话独立标签页，共享登录态。
 **地图工具（`amap`）** — 高德官方 HTTP MCP；启用且有 Key 时以 `mcp__amap__*` 出现。
+**知识库工具（`knowledge`）** — 平台进程内的知识库 MCP server，`mcp__knowledge__*`；按 Agent 配置页的知识库工具开关挂载，只能在知识库目录内读写 `.md`/`.txt`，没有删除、改名、移动。
 **产物（artifact）** — Agent 在工作区写出的文件；从工具调用的 `file_path` 或截图类 `filename` 提取，显示在回复下方。
 **全局规则** — `claude/CLAUDE.md`，跨 Agent，每次对话开头完整注入。
 **Agent 记忆** — `workspaces/<agent_id>/CLAUDE.md`，只对该 Agent 作为项目级 CLAUDE.md 加载。
 **auto memory** — Claude Code 自己管理的记忆（`claude/projects/<agent_id>/memory/`），平台只读展示。
-**知识库** — WebDAV 目录到 `knowledge/` 的双向镜像。
+**知识库** — WebDAV 目录到 `knowledge/` 的双向镜像；Agent 经知识库工具检索、读取、新建与片段修改其中的 `.md`/`.txt`，不能删除、改名或移动。
 **随机笔记** — `/knowledge` 页面每次随机展示一篇知识库笔记；洗牌进度存在 `knowledge_deck.json`。
 **Obsidian 方言** — 知识库笔记遵循的 Obsidian 扩展语法（`![[图片]]` 嵌入、`[[双链]]`、YAML frontmatter、callout 等），超出标准 Markdown 的写法需要单独解析。
 

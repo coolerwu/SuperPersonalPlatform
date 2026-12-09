@@ -18,6 +18,7 @@ export function AgentEditor({ agent, providers, saving, workspaceRoot, onSave }:
   const [autoMemory, setAutoMemory] = useState(true);
   const [access, setAccess] = useState<"full" | "workspace">("full");
   const [maxTurns, setMaxTurns] = useState("");
+  const [knowledge, setKnowledge] = useState(false);
   const [status, setStatus] = useState<string>("active");
   const [error, setError] = useState("");
 
@@ -28,9 +29,10 @@ export function AgentEditor({ agent, providers, saving, workspaceRoot, onSave }:
     setAutoMemory(agent?.auto_memory ?? true);
     setAccess(agent?.access ?? "full");
     setMaxTurns(agent?.max_turns ? String(agent.max_turns) : "");
+    setKnowledge(agent?.knowledge ?? false);
     setStatus(agent?.status ?? "active");
     setError("");
-  }, [agent?.id, agent?.name, agent?.instructions, agent?.provider_id, agent?.access, agent?.max_turns, agent?.auto_memory, agent?.status, providers]);
+  }, [agent?.id, agent?.name, agent?.instructions, agent?.provider_id, agent?.access, agent?.max_turns, agent?.knowledge, agent?.auto_memory, agent?.status, providers]);
 
   if (!agent) {
     return <div className="empty-note">选择一个 Agent 后编辑。</div>;
@@ -53,6 +55,7 @@ export function AgentEditor({ agent, providers, saving, workspaceRoot, onSave }:
         provider_id: providerId,
         access,
         max_turns: parsedTurns,
+        knowledge,
         auto_memory: autoMemory,
         ...(status === "active" || status === "paused" ? { status } : {}),
       });
@@ -112,6 +115,21 @@ export function AgentEditor({ agent, providers, saving, workspaceRoot, onSave }:
             {agent.id === "default"
               ? "default Agent 固定为完全访问。"
               : "开启：不受工作区限制。关闭：文件类工具只能读写自己的工作区；Bash 与插件工具暂不受此限制。"}
+          </small>
+        </span>
+      </label>
+
+      <label className="toggle-row" htmlFor="agent-knowledge">
+        <input
+          id="agent-knowledge"
+          type="checkbox"
+          checked={knowledge}
+          onChange={(event) => setKnowledge(event.target.checked)}
+        />
+        <span>
+          <strong>知识库工具</strong>
+          <small>
+            开启后该 Agent 可以检索、读取并新建或修改知识库笔记；默认关闭。
           </small>
         </span>
       </label>

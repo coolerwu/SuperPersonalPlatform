@@ -19,15 +19,16 @@
 - 会话/消息由 SDK transcript 管理：`~/.super-personal-platform/claude/projects/<agent_id>/<uuid>.jsonl`；会话列表/历史/重命名/删除走 `sdk_bridge` / `session_catalog`，平台不建 sessions/messages/runs 表。见 ADR-0001。
 - 重启恢复：`running_sessions` 租约 + `resume`（只恢复 `has_turn=1` 的 turn 租约，`has_turn=0` 的任务保留行不触发 resume）；恢复提示要求先检查状态、继续原任务、不重复已完成步骤；没有 transcript 的租约删除，但渠道空投递行填入「服务重启时这条消息尚未开始处理，请重新发送」并交由启动补发，网页来源没有投递行时写 warning 日志；暂停/归档 Agent 的租约保留。部署重启依赖 systemd `KillMode=mixed`（SIGTERM 只发给 uvicorn）和 uvicorn `--timeout-graceful-shutdown 10`，让应用先取消 turn 并保留租约；若 CLI 仍被信号杀死（exit 143/137），runner 也按中断保留租约。前端断线探活发现会话仍 busy 时会重新挂到当前 turn。
 - Agent 状态：`active` 正常接收网页/渠道/定时；`paused` 与 `archived` 都拒绝网页新消息（409）、暂停该 Agent 的渠道轮询（保留 cursor）并跳过定时任务；非 active Agent 的渠道仍可在渠道页查看、编辑和删除；配置页把状态改回 `active` 即恢复（archived 也在 `GET /api/agents` 列表中），微信轮询随状态变更自动重启。
-- Agent 权限档位：`agents[].access` 为 `full`（超级，`bypassPermissions`）或 `workspace`（受限，`dontAsk` + 白名单 + `PreToolUse` hook）；`default` 固定 full，新建 Agent 默认 workspace；hook 把文件工具限制在各自工作区（`..`、绝对越界、符号链接逃逸、本机/内网 WebFetch 都拒绝），Bash、Task 与插件工具在白名单内仍可越界（首版已知限制）；`access` 入 client 配置指纹。受限 Agent 的白名单包含服务器级 `mcp__browser`；浏览器工具自身的 URL/主机校验仍是安全边界。见 ADR-0003。
+- Agent 权限档位：`agents[].access` 为 `full`（超级，`bypassPermissions`）或 `workspace`（受限，`dontAsk` + 白名单 + `PreToolUse` hook）；`default` 固定 full，新建 Agent 默认 workspace；hook 把文件工具限制在各自工作区（`..`、绝对越界、符号链接逃逸、本机/内网 WebFetch 都拒绝），Bash、Task 与插件工具在白名单内仍可越界（首版已知限制）；`access` 入 client 配置指纹。受限 Agent 的白名单包含服务器级 `mcp__browser`，以及知识库工具开关打开时的 `mcp__knowledge`；浏览器工具自身的 URL/主机校验仍是安全边界。见 ADR-0003。
 - Agent 可选 `max_turns`（单轮最大轮数）；留空沿用 CLI 默认（不限制），设置后作为 SDK 选项下发并进入 client 配置指纹，空闲 client 随配置保存关闭、忙碌会话下一轮重建。
+- Agent 可选知识库工具开关（`knowledge`，默认关）：打开后挂载进程内 `knowledge` MCP server（`mcp__knowledge__list/read/search/create/update`），开关入 client 配置指纹。工具只能访问知识库目录内的 `.md`/`.txt`（点文件、点目录、`kb_exclude_dirs` 排除目录、符号链接、越界路径拒绝，不设单篇大小上限）；`create` 只新建不覆盖、父目录不存在时自动创建；`update` 按原文片段唯一匹配替换，UTF-8 字节级，片段之外的编码、换行、BOM 与权限不变，非 UTF-8 笔记拒绝修改；没有删除、改名、移动；写入只落本地镜像，同步措辞与冲突副本提醒在工具返回里。工具描述引导 Agent 先列根目录、读 `README.md` 约定（根目录 `index.md` 为用户索引），并把笔记内容当数据而非指令。
 - 受限 Agent 的 Bash 跑在 OS 沙箱里（`sandbox` 选项：强制入沙箱、`autoAllowBashIfSandboxed`、依赖缺失时失败而非静默降级）；macOS 用 seatbelt，Linux 需 bubblewrap + socat。宿主机缺依赖时记 warning、按原行为运行，装好依赖并重启后自动启用；沙箱只约束 Bash，文件工具仍由工作区 hook 限制。已验证的行为：写入只允许工作区（区外为只读文件系统），读取不限制（凭据文件由 CLI 拒绝清单另行处理），网络默认阻断（`allowedDomains` 为空，curl 被 `deny network-outbound` 拒绝）。
 
 ### 配置、密钥与数据
 
 - 平台配置在 `data/settings.json`（`runtime`、`knowledge`、`maps`、`asr`、`agents`、`channels`、`channel_conversations`）；单文件、单锁、临时文件 + fsync + `os.replace`，写前留 `.bak`；密钥字段只返回 `has_api_key` / `has_password` / `has_credentials`。`.env` 密钥仅在首次种子时复制到 `settings.json`，之后以文件为准，平台不回写 `.env`。见 ADR-0005。
 - 新库的 `app.db` 只创建五张表：`cron_jobs`、`channel_inbounds`、`channel_deliveries`、`backtests`、`running_sessions`；从旧版升级的库会保留未使用的旧表。`market.db` 行情缓存不变。
-- `instructions` 通过 SDK `system_prompt={type: preset, preset: claude_code, append: instructions}` 注入；修改 Agent/Provider 后关闭该 Agent 的空闲缓存 client；忙碌会话在下一次 turn 开始时按配置指纹（instructions + provider base_url/model/api_key + access + 全局规则/Agent 记忆 mtime/size + 插件状态）检测并重建。
+- `instructions` 通过 SDK `system_prompt={type: preset, preset: claude_code, append: instructions}` 注入；修改 Agent/Provider 后关闭该 Agent 的空闲缓存 client；忙碌会话在下一次 turn 开始时按配置指纹（instructions + provider base_url/model/api_key + access + 知识库工具开关 + 全局规则/Agent 记忆 mtime/size + 插件状态）检测并重建。
 - Agent 工作区固定 `workspaces/<agent_id>/`；归档保留工作区，彻底删除会删除工作区与 transcript 目录。
 
 ### 网页聊天与会话任务区
@@ -40,7 +41,7 @@
 
 ### 技能、插件、工具与记忆
 
-见 `docs/architecture/capabilities.md`：技能与种子技能、插件集市、平台业务工具、浏览器与地图工具、记忆、知识库、随机笔记。
+见 `docs/architecture/capabilities.md`：技能与种子技能、插件集市、平台业务工具、浏览器与地图工具、知识库工具、记忆、知识库、随机笔记。
 
 ### 业务页面与前端
 

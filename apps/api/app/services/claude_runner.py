@@ -46,6 +46,7 @@ from app.services import (
     agent_guard,
     browser_mcp,
     channel_delivery,
+    knowledge_mcp,
     platform_mcp,
     sdk_bridge,
     turn_lease,
@@ -215,6 +216,7 @@ def _config_fingerprint(
             "instructions": agent.instructions or "",
             "access": getattr(agent, "access", "full"),
             "max_turns": getattr(agent, "max_turns", None),
+            "knowledge": bool(getattr(agent, "knowledge", False)),
             "base_url": provider.base_url,
             "model": provider.model,
             "api_key": provider.api_key,
@@ -586,6 +588,11 @@ class ClaudeTurnRunner:
                     session_id=turn.session_id,
                     workspace=workspace,
                 )
+            knowledge_enabled = bool(getattr(agent, "knowledge", False))
+            if knowledge_enabled:
+                mcp_servers[knowledge_mcp.SERVER_NAME] = knowledge_mcp.build_server(
+                    app_settings.knowledge_dir
+                )
             amap_key = (maps.api_key or "").strip()
             if maps.provider == "amap" and maps.enabled and amap_key:
                 mcp_servers["amap"] = {
@@ -602,6 +609,7 @@ class ClaudeTurnRunner:
                 kwargs["allowed_tools"] = agent_guard.build_restricted_allowed_tools(
                     maps_enabled=maps_enabled,
                     plugin_servers=agent_guard.installed_mcp_server_names(self._home),
+                    knowledge_enabled=knowledge_enabled,
                 )
                 matcher_class = sdk_bridge.hook_matcher_class()
                 kwargs["hooks"] = {
@@ -627,6 +635,8 @@ class ClaudeTurnRunner:
                 allowed_tools = platform_mcp.allowed_tool_names()
                 if self._browser_service is not None:
                     allowed_tools = allowed_tools + browser_mcp.allowed_tool_names()
+                if knowledge_enabled:
+                    allowed_tools = allowed_tools + knowledge_mcp.allowed_tool_names()
                 kwargs["allowed_tools"] = allowed_tools
             # Keep Claude Code's default system prompt and append the Agent's
             # own instructions. The preset without ``append`` adds no CLI flag,

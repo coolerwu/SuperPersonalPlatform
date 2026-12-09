@@ -19,6 +19,8 @@ from app.services.browser_tools import (
     BrowserToolError,
     validate_browser_url_syntax,
 )
+from app.services.mcp_tool_results import error_result as _error
+from app.services.mcp_tool_results import text_result as _text
 
 if TYPE_CHECKING:
     from app.services.browser_service import BrowserService
@@ -67,17 +69,6 @@ _TARGET = {
     "type": "string",
     "description": "Element ref from snapshot (e.g. s1e3) or a unique CSS selector.",
 }
-
-
-def _text(value: str) -> dict[str, Any]:
-    return {"content": [{"type": "text", "text": value}]}
-
-
-def _error(message: str) -> dict[str, Any]:
-    return {
-        "content": [{"type": "text", "text": f"error: {message}"}],
-        "is_error": True,
-    }
 
 
 def _is_dead_browser(message: str) -> bool:

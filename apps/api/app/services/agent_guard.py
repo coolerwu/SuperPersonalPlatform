@@ -72,7 +72,10 @@ _PRIVATE_NETWORKS = tuple(
 
 
 def build_restricted_allowed_tools(
-    *, maps_enabled: bool, plugin_servers: Iterable[str] = ()
+    *,
+    maps_enabled: bool,
+    plugin_servers: Iterable[str] = (),
+    knowledge_enabled: bool = False,
 ) -> list[str]:
     """Allowed tools for a restricted Agent, including MCP entries."""
     names = list(RESTRICTED_BASE_TOOLS)
@@ -85,6 +88,10 @@ def build_restricted_allowed_tools(
     # need the server-level entry or dontAsk denies every browser tool.
     if "mcp__browser" not in names:
         names.append("mcp__browser")
+    # Same server-level grant for the knowledge MCP server when the Agent's
+    # knowledge toggle is on; the path fence lives inside the tools.
+    if knowledge_enabled and "mcp__knowledge" not in names:
+        names.append("mcp__knowledge")
     from app.services import platform_mcp
 
     for tool in platform_mcp.allowed_tool_names():

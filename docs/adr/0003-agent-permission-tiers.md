@@ -12,7 +12,7 @@
 - `settings.json` 的 `agents[].access` 取 `"full"` 或 `"workspace"`；`default` 固定 `full`，新建 Agent 默认 `workspace`。
 - 受限档：`permission_mode="dontAsk"` + 显式 `allowed_tools` 白名单（未列出即拒绝）+ `PreToolUse` hook（`on_failure="block"`）做路径校验。
 - 路径规则：文件类工具的 `file_path` / `notebook_path` / `path` 按工作区解析并 `realpath`，拒绝 `..`、绝对越界与符号链接逃逸；`WebFetch` 拒绝 localhost、回环与私有网段。
-- 白名单保留文件工具、WebSearch/WebFetch、Bash、Task、TodoWrite、Skill、平台业务工具、启用时的 `mcp__amap` 与已安装插件的 MCP server；浏览器工具按服务器级 `mcp__browser` 放行，URL 校验由浏览器工具自身负责。
+- 白名单保留文件工具、WebSearch/WebFetch、Bash、Task、TodoWrite、Skill、平台业务工具、启用时的 `mcp__amap` 与已安装插件的 MCP server；浏览器工具按服务器级 `mcp__browser` 放行，URL 校验由浏览器工具自身负责；知识库工具开关打开时按服务器级 `mcp__knowledge` 放行。
 - `access` 纳入配置指纹，切换档位后下一轮重建 client。
 
 ## 后果

@@ -110,6 +110,7 @@ def _agent_out(agent: AgentSection) -> AgentOut:
         status=agent.status,
         access=agent.access,
         max_turns=agent.max_turns,
+        knowledge=agent.knowledge,
         auto_memory=agent.auto_memory,
         created_at=created,
         updated_at=agent.updated_at or created,
@@ -206,6 +207,7 @@ async def create_agent(payload: AgentCreate, request: Request) -> AgentOut:
         status="active",
         access=payload.access or "workspace",
         max_turns=payload.max_turns,
+        knowledge=payload.knowledge,
         provider=_fallback_provider(snapshot.agents),
         auto_memory=payload.auto_memory,
         created_at=now,
@@ -261,6 +263,8 @@ async def update_agent(
     if "max_turns" in data:
         # Explicit null clears the cap.
         fields["max_turns"] = data["max_turns"]
+    if "knowledge" in data and data["knowledge"] is not None:
+        fields["knowledge"] = bool(data["knowledge"])
     if fields:
         fields["updated_at"] = _now_iso()
         await store.update_agent_fields(agent_id, **fields)

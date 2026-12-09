@@ -82,6 +82,21 @@ def test_agent_max_turns_round_trip(client) -> None:
     assert cleared.json()["max_turns"] is None
 
 
+def test_agent_knowledge_round_trip(client) -> None:
+    created = client.post("/api/agents", json={"name": "Notes", "knowledge": True})
+    assert created.status_code == 201
+    assert created.json()["knowledge"] is True
+
+    default = client.post("/api/agents", json={"name": "Plain"})
+    assert default.json()["knowledge"] is False
+
+    updated = client.put(
+        f"/api/agents/{created.json()['id']}", json={"knowledge": False}
+    )
+    assert updated.status_code == 200
+    assert updated.json()["knowledge"] is False
+
+
 def test_default_agent_keeps_full_access(client) -> None:
     response = client.put("/api/agents/default", json={"access": "workspace"})
     assert response.status_code == 400

@@ -153,13 +153,14 @@ export const api = {
     auto_memory?: boolean;
     access?: "full" | "workspace";
     max_turns?: number | null;
+    knowledge?: boolean;
   }) => request<Agent>("/api/agents", { method: "POST", body: JSON.stringify(payload) }),
   updateAgent: (
     id: string,
     payload: Partial<
       Pick<
         Agent,
-        "name" | "instructions" | "provider_id" | "status" | "access" | "auto_memory" | "max_turns"
+        "name" | "instructions" | "provider_id" | "status" | "access" | "auto_memory" | "max_turns" | "knowledge"
       >
     >,
   ) => request<Agent>(`/api/agents/${id}`, { method: "PUT", body: JSON.stringify(payload) }),

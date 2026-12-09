@@ -70,6 +70,9 @@ class AgentSection(BaseModel):
     # Optional per-turn cap on model round trips; None keeps the CLI default
     # (no cap) so long-running tasks are not cut short.
     max_turns: int | None = Field(default=None, ge=1)
+    # Per-Agent mount of the in-process ``knowledge`` MCP server. Off by
+    # default: a new Agent only gets knowledge tools when the owner asks.
+    knowledge: bool = False
     provider: ProviderSection = Field(default_factory=ProviderSection)
     # Kept for the existing Agent API/UI. The SDK manages auto memory itself,
     # so the runtime does not consult this flag.

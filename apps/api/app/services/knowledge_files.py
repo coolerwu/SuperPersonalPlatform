@@ -30,16 +30,27 @@ def media_type_for(path: Path) -> str:
     return _MEDIA_TYPES.get(path.suffix.lower(), "application/octet-stream")
 
 
-def resolve_knowledge_file(root: Path, rel_path: str) -> Path | None:
-    """Resolve a knowledge-relative image path; ``None`` when it cannot be served."""
+def clean_relative(
+    rel_path: str, *, allow_hidden: bool = True, allow_root: bool = False
+) -> str | None:
+    """Sanitize a root-relative path; ``None`` when it cannot be trusted."""
     value = unicodedata.normalize("NFC", str(rel_path or "").strip())
-    if not value or "\x00" in value or "\\" in value:
+    if not value:
+        return "" if allow_root else None
+    if "\x00" in value or "\\" in value:
         return None
     parts = value.split("/")
     if any(part in ("", ".", "..") for part in parts):
         return None
-    if Path(value).is_absolute() or parts[0].endswith(":"):
+    if not allow_hidden and any(part.startswith(".") for part in parts):
         return None
+    if parts[0].endswith(":"):
+        return None
+    return value
+
+
+def confine_file(root: Path, value: str, suffixes: frozenset[str]) -> Path | None:
+    """Resolve a sanitized relative path to an existing file confined to ``root``."""
     root = root.resolve()
     raw = root / value
     # Same rule as the workspace files route: no symlink at the final component.
@@ -51,9 +62,24 @@ def resolve_knowledge_file(root: Path, rel_path: str) -> Path | None:
         return None
     if not candidate.is_relative_to(root) or not candidate.is_file():
         return None
-    if candidate.suffix.lower() not in IMAGE_SUFFIXES:
+    if candidate.suffix.lower() not in suffixes:
         return None
     return candidate
+
+
+def resolve_relative_file(
+    root: Path, rel_path: str, suffixes: frozenset[str]
+) -> Path | None:
+    """Resolve a root-relative file path confined to ``root``; ``None`` when unsafe."""
+    value = clean_relative(rel_path)
+    if value is None:
+        return None
+    return confine_file(root, value, suffixes)
+
+
+def resolve_knowledge_file(root: Path, rel_path: str) -> Path | None:
+    """Resolve a knowledge-relative image path; ``None`` when it cannot be served."""
+    return resolve_relative_file(root, rel_path, IMAGE_SUFFIXES)
 
 
 def scan_attachments(root: Path) -> dict[str, list[str]]:
