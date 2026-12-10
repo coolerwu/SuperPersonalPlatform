@@ -34,14 +34,14 @@
 **平台业务工具（`platform_tools`）** — 回测、行情、交易记录、资产配置、缠论共 19 个工具，经进程内 MCP server 以 `mcp__platform_tools__*` 暴露。
 **浏览器工具（`browser`）** — 平台进程内的 Playwright MCP server，`mcp__browser__*`；每个会话独立标签页，共享登录态。
 **地图工具（`amap`）** — 高德官方 HTTP MCP；启用且有 Key 时以 `mcp__amap__*` 出现。
-**知识库工具（`knowledge`）** — 平台进程内的知识库 MCP server，`mcp__knowledge__*`；按 Agent 配置页的知识库工具开关挂载，只能在知识库目录内读写 `.md`/`.txt`，没有删除、改名、移动；另有无参数的只读 `manual` 工具返回使用手册。
-
+**知识库工具（`knowledge`）** — 平台进程内的知识库 MCP server，`mcp__knowledge__*`，共 16 个工具；按 Agent 配置页的知识库工具开关挂载，只在知识库目录内操作 `.md`/`.txt` 并读取受支持格式的图片；删除限于单篇笔记或单个附件；无参数的只读 `manual` 返回使用手册，`status` 返回同步状态。
+**笔记附件** — 知识库中 `.md`/`.txt` 以外的普通文件（图片、PDF 等）。`remove` 只报告笔记引用的附件，`remove_attachment` 逐个显式删除，不做级联。
 **知识库使用手册** — `knowledge` server 的 `manual` 工具返回的平台文本：工具清单、首次使用顺序、写入与索引约定；只读、无参数、不内联用户笔记，用户自己的分类与命名约定仍在知识库根目录的 `README.md` / `index.md` 里。
 **产物（artifact）** — Agent 在工作区写出的文件；从工具调用的 `file_path` 或截图类 `filename` 提取，显示在回复下方。
 **全局规则** — `claude/CLAUDE.md`，跨 Agent，每次对话开头完整注入。
 **Agent 记忆** — `workspaces/<agent_id>/CLAUDE.md`，只对该 Agent 作为项目级 CLAUDE.md 加载。
 **auto memory** — Claude Code 自己管理的记忆（`claude/projects/<agent_id>/memory/`），平台只读展示。
-**知识库** — WebDAV 目录到 `knowledge/` 的双向镜像；Agent 经知识库工具检索、读取、新建与片段修改其中的 `.md`/`.txt`，不能删除、改名或移动。
+**知识库** — WebDAV 目录到 `knowledge/` 的双向镜像；Agent 经知识库工具检索、读取、新建、片段修改、追加、复制、移动与单篇删除其中的 `.md`/`.txt`，不能删除目录，也不能按模式批量改名。
 **随机笔记** — `/knowledge` 页面每次随机展示一篇知识库笔记；洗牌进度存在 `knowledge_deck.json`。
 **Obsidian 方言** — 知识库笔记遵循的 Obsidian 扩展语法（`![[图片]]` 嵌入、`[[双链]]`、YAML frontmatter、callout 等），超出标准 Markdown 的写法需要单独解析。
 

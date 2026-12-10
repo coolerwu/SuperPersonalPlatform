@@ -121,6 +121,7 @@ def create_app(*, start_worker: bool = True) -> FastAPI:
                     deliver_callback=_enqueue_delivery,
                     session_tasks=session_tasks,
                     browser_service=browser_service,
+                    knowledge_runtime=knowledge,
                 )
                 app.state.runner = runner
                 registry = SessionRegistry(

@@ -1467,6 +1467,35 @@ async def test_knowledge_toggle_mounts_server_and_allows_tools(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_knowledge_runtime_is_passed_to_server(tmp_path, monkeypatch):
+    await init_db()
+    captured = []
+    calls = []
+    real_build = claude_runner.knowledge_mcp.build_server
+
+    def spy(root, runtime=None):
+        calls.append((root, runtime))
+        return real_build(root, runtime)
+
+    monkeypatch.setattr(claude_runner.knowledge_mcp, "build_server", spy)
+    runtime = object()
+    agent = make_agent()
+    agent.knowledge = True
+    runner = ClaudeTurnRunner(
+        store=FakeStore(agent),
+        home=tmp_path,
+        knowledge_runtime=runtime,
+        client_factory=lambda options: captured.append(options)
+        or FakeClient([ResultMessage()]),
+    )
+    await runner.run(make_turn(), TurnStream())
+
+    assert calls
+    assert calls[0][1] is runtime
+    assert captured[0].mcp_servers["knowledge"]["type"] == "sdk"
+
+
+@pytest.mark.asyncio
 async def test_knowledge_is_off_by_default(tmp_path):
     await init_db()
     captured = []

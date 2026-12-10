@@ -83,11 +83,13 @@ def _patch_runtime_classes(monkeypatch, order, *, browser_fail_startup=False):
             deliver_callback=None,
             session_tasks=None,
             browser_service=None,
+            knowledge_runtime=None,
         ):
             self.store = store
             self.deliver_callback = deliver_callback
             self.session_tasks = session_tasks
             self.browser_service = browser_service
+            self.knowledge_runtime = knowledge_runtime
 
         async def close_all(self):
             order.append("runner.close_all")

@@ -388,6 +388,7 @@ class ClaudeTurnRunner:
         connect_timeout_seconds: float | None = None,
         session_tasks: Any | None = None,
         browser_service: Any | None = None,
+        knowledge_runtime: Any | None = None,
     ) -> None:
         self._store = store
         self._home = home
@@ -402,6 +403,9 @@ class ClaudeTurnRunner:
         # Shared browser owned by the app lifespan; when absent the browser
         # MCP server is not registered at all.
         self._browser_service = browser_service
+        # Sync runtime backs the knowledge MCP ``status`` tool; absent in tests
+        # and embedders, where the tool reports that status is unavailable.
+        self._knowledge_runtime = knowledge_runtime
         self._locks: dict[str, asyncio.Lock] = {}
         self._active: set[ClientKey] = set()
         # Turn id currently attached to each cached client key. /stop uses it
@@ -591,7 +595,7 @@ class ClaudeTurnRunner:
             knowledge_enabled = bool(getattr(agent, "knowledge", False))
             if knowledge_enabled:
                 mcp_servers[knowledge_mcp.SERVER_NAME] = knowledge_mcp.build_server(
-                    app_settings.knowledge_dir
+                    app_settings.knowledge_dir, self._knowledge_runtime
                 )
             amap_key = (maps.api_key or "").strip()
             if maps.provider == "amap" and maps.enabled and amap_key:
