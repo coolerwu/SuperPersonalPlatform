@@ -144,6 +144,7 @@ async def test_read_rejects_non_note_files(tmp_path):
 
 def test_allowed_tool_names_are_prefixed():
     assert knowledge_mcp.allowed_tool_names() == [
+        "mcp__knowledge__manual",
         "mcp__knowledge__list",
         "mcp__knowledge__read",
         "mcp__knowledge__search",
@@ -356,3 +357,30 @@ def test_build_server_uses_sdk():
     server = knowledge_mcp.build_server(Path("/nonexistent"))
     assert server["type"] == "sdk"
     assert server["name"] == "knowledge"
+
+
+def test_tool_names_cover_all_tools(tmp_path):
+    tools = knowledge_mcp._build_tools(tmp_path)
+    assert [tool.name for tool in tools] == list(knowledge_mcp.TOOL_NAMES)
+    assert "mcp__knowledge__manual" in knowledge_mcp.allowed_tool_names()
+
+
+@pytest.mark.asyncio
+async def test_manual_returns_workflow_without_touching_files(tmp_path):
+    result = await _tools(tmp_path / "missing")["manual"].handler({})
+
+    text = result["content"][0]["text"]
+    assert "知识库使用手册" in text
+    assert "## 首次使用顺序" in text
+    assert "index.md" in text
+    assert "没有删除、改名、移动" in text
+    assert "is_error" not in result
+
+
+def test_descriptions_point_to_manual():
+    for description in (
+        knowledge_mcp._LIST_DESCRIPTION,
+        knowledge_mcp._SEARCH_DESCRIPTION,
+        knowledge_mcp._CREATE_DESCRIPTION,
+    ):
+        assert "manual" in description

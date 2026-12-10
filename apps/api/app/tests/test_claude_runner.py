@@ -1463,6 +1463,7 @@ async def test_knowledge_toggle_mounts_server_and_allows_tools(tmp_path):
     assert "mcp__knowledge__search" in captured[0].allowed_tools
     assert "mcp__knowledge__create" in captured[0].allowed_tools
     assert "mcp__knowledge__update" in captured[0].allowed_tools
+    assert "mcp__knowledge__manual" in captured[0].allowed_tools
 
 
 @pytest.mark.asyncio
