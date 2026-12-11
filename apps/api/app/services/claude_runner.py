@@ -30,8 +30,6 @@ import hashlib
 import json
 import logging
 import re
-import shutil
-import sys
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -48,6 +46,7 @@ from app.services import (
     channel_delivery,
     knowledge_mcp,
     platform_mcp,
+    sandbox_status,
     sdk_bridge,
     turn_lease,
 )
@@ -217,6 +216,9 @@ def _config_fingerprint(
             "access": getattr(agent, "access", "full"),
             "max_turns": getattr(agent, "max_turns", None),
             "knowledge": bool(getattr(agent, "knowledge", False)),
+            "knowledge_dir": str(
+                app_settings.knowledge_dir.expanduser().resolve()
+            ),
             "base_url": provider.base_url,
             "model": provider.model,
             "api_key": provider.api_key,
@@ -286,30 +288,26 @@ async def _prompt_stream(
     yield message
 
 
-# Bash-only OS sandbox for restricted Agents. Tool-level file rules stay with
-# the workspace hook; this closes the "Bash can leave the workspace" hole.
-_SANDBOX_SETTINGS: dict[str, Any] = {
-    "enabled": True,
-    "autoAllowBashIfSandboxed": True,
-    "allowUnsandboxedCommands": False,
-    # Missing dependencies must fail loudly instead of silently running
-    # commands unsandboxed.
-    "failIfUnavailable": True,
-}
-
-
-def _sandbox_available() -> bool:
-    """Whether the host can back the CLI's Bash sandbox.
-
-    macOS uses seatbelt; Linux needs bubblewrap and socat on PATH. Deeper
-    problems (e.g. AppArmor blocking unprivileged user namespaces) surface
-    per command through ``failIfUnavailable``.
-    """
-    if sys.platform == "darwin":
-        return True
-    if sys.platform.startswith("linux"):
-        return shutil.which("bwrap") is not None and shutil.which("socat") is not None
-    return False
+# Bash-only OS sandbox for every Agent. The knowledge mirror and the platform
+# credential files are fenced read+write; full-access Agents keep writing
+# everywhere else (``allowWrite`` on the home directory), restricted Agents
+# keep the default workspace + temp write scope.
+def _sandbox_settings(access: str, denied: list[str]) -> dict[str, Any]:
+    filesystem: dict[str, Any] = {
+        "denyRead": list(denied),
+        "denyWrite": list(denied),
+    }
+    if access != "workspace":
+        filesystem["allowWrite"] = [str(Path.home().resolve())]
+    return {
+        "enabled": True,
+        "autoAllowBashIfSandboxed": True,
+        "allowUnsandboxedCommands": False,
+        # Missing dependencies must fail loudly instead of silently running
+        # commands unsandboxed.
+        "failIfUnavailable": True,
+        "filesystem": filesystem,
+    }
 
 
 def _delivery_content(
@@ -605,6 +603,30 @@ class ClaudeTurnRunner:
                 }
             kwargs["mcp_servers"] = mcp_servers
             access = getattr(agent, "access", "full")
+            fence_roots = agent_guard.fence_paths(
+                knowledge_dir=app_settings.knowledge_dir,
+                home=claude_paths(self._home)["home"],
+                data_dir=app_settings.app_data_dir,
+            )
+            kwargs["sandbox"] = _sandbox_settings(
+                access, [str(path) for path in fence_roots]
+            )
+            if not sandbox_status.available():
+                logger.error(
+                    "agent %s: Bash sandbox dependencies are missing; "
+                    "Bash commands will fail closed",
+                    agent.id,
+                )
+            if not sandbox_status.cli_supports_sandbox():
+                logger.error(
+                    "agent %s: Claude CLI %s lacks Bash sandbox support; "
+                    "Bash is disabled for this Agent",
+                    agent.id,
+                    sandbox_status.cli_version() or "unknown",
+                )
+                kwargs["disallowed_tools"] = ["Bash"]
+            matcher_class = sdk_bridge.hook_matcher_class()
+            fence_hook = agent_guard.fence_guard(fence_roots, workspace=workspace)
             if access == "workspace":
                 maps_enabled = (
                     maps.provider == "amap" and bool(maps.enabled) and bool(amap_key)
@@ -615,24 +637,7 @@ class ClaudeTurnRunner:
                     plugin_servers=agent_guard.installed_mcp_server_names(self._home),
                     knowledge_enabled=knowledge_enabled,
                 )
-                matcher_class = sdk_bridge.hook_matcher_class()
-                kwargs["hooks"] = {
-                    "PreToolUse": [
-                        matcher_class(
-                            matcher=None,
-                            hooks=[agent_guard.workspace_guard(workspace)],
-                            on_failure="block",
-                        )
-                    ]
-                }
-                if _sandbox_available():
-                    kwargs["sandbox"] = dict(_SANDBOX_SETTINGS)
-                else:
-                    logger.warning(
-                        "restricted agent %s runs without a Bash sandbox: "
-                        "macOS seatbelt or Linux bubblewrap+socat is required",
-                        agent.id,
-                    )
+                hooks = [fence_hook, agent_guard.workspace_guard(workspace)]
             else:
                 kwargs["permission_mode"] = app_settings.claude_permission_mode
                 # Platform and browser MCP tools are pre-approved; map and other MCP tools rely on bypassPermissions.
@@ -642,6 +647,16 @@ class ClaudeTurnRunner:
                 if knowledge_enabled:
                     allowed_tools = allowed_tools + knowledge_mcp.allowed_tool_names()
                 kwargs["allowed_tools"] = allowed_tools
+                hooks = [fence_hook]
+            kwargs["hooks"] = {
+                "PreToolUse": [
+                    matcher_class(
+                        matcher=None,
+                        hooks=hooks,
+                        on_failure="block",
+                    )
+                ]
+            }
             # Keep Claude Code's default system prompt and append the Agent's
             # own instructions. The preset without ``append`` adds no CLI flag,
             # so an empty instruction set leaves the default prompt untouched.

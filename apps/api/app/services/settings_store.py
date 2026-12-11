@@ -7,7 +7,6 @@ import json
 import logging
 import os
 import sqlite3
-import tempfile
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
@@ -165,19 +164,29 @@ class JsonStore:
 
     def _atomic_write(self, target: Path, data: dict[str, Any]) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(
-            dir=target.parent, prefix=target.name, suffix=".tmp"
+        # A deterministic temp name lets the Agent fence list the in-flight
+        # plaintext explicitly; the store serializes writes, so it is safe.
+        tmp = target.with_name(f"{target.name}.tmp")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
+        # Never follow a planted symlink at the deterministic temp name.
+        fd: int | None = os.open(
+            tmp, flags | getattr(os, "O_NOFOLLOW", 0), 0o600
         )
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                fd = None
                 json.dump(data, handle, ensure_ascii=False, indent=2)
                 handle.flush()
                 os.fsync(handle.fileno())
-            os.chmod(tmp_name, 0o600)
-            os.replace(tmp_name, target)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, target)
         finally:
-            if os.path.exists(tmp_name):
-                os.unlink(tmp_name)
+            if fd is not None:
+                os.close(fd)
+            try:
+                tmp.unlink()
+            except FileNotFoundError:
+                pass
         self._fsync_dir(target.parent)
 
     def _write_raw(

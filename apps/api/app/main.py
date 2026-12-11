@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -67,6 +68,18 @@ def create_app(*, start_worker: bool = True) -> FastAPI:
             store = get_settings_store()
             await store.ensure_seeded()
             app.state.settings_store = store
+            from app.services import sandbox_status
+
+            # Warm the CLI version cache off the event loop and fail loudly:
+            # every Agent's Bash depends on this sandbox.
+            sandbox = await asyncio.to_thread(sandbox_status.status)
+            app.state.sandbox_status = sandbox
+            if sandbox["available"] and sandbox["supported"]:
+                logger.info(
+                    "Bash sandbox ready (CLI %s)", sandbox["cli_version"]
+                )
+            else:
+                logger.error("Bash sandbox unavailable: %s", sandbox["reason"])
             # Claude Code owns transcript retention. The platform only keeps
             # its cleanupPeriodDays in sync with the configured retention.
             snapshot = await store.get()

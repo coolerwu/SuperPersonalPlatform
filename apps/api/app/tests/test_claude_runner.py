@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +8,7 @@ import pytest
 from app.config import settings as app_settings
 from app.db import init_db
 from app.prompts import DEFAULT_AGENT_INSTRUCTIONS
-from app.services import browser_mcp, claude_runner, turn_lease
+from app.services import browser_mcp, claude_runner, sandbox_status, turn_lease
 from app.services.claude_env import workspace_for
 from app.services.claude_runner import (
     ClaudeTurnRunner,
@@ -1419,8 +1420,21 @@ async def test_restricted_agent_uses_dont_ask_and_workspace_guard(tmp_path):
         assert name in options.allowed_tools
     matchers = options.hooks["PreToolUse"]
     assert matchers[0].on_failure == "block"
-    guard = matchers[0].hooks[0]
-    decision = await guard(
+    fence_hook, workspace_hook = matchers[0].hooks
+    fenced = await fence_hook(
+        {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Read",
+            "tool_input": {
+                "file_path": str(app_settings.knowledge_dir / "note.md")
+            },
+            "tool_use_id": "tool-1",
+        },
+        "tool-1",
+        {},
+    )
+    assert fenced["hookSpecificOutput"]["permissionDecision"] == "deny"
+    decision = await workspace_hook(
         {
             "hook_event_name": "PreToolUse",
             "tool_name": "Read",
@@ -1439,6 +1453,16 @@ def test_config_fingerprint_includes_knowledge():
     agent.knowledge = True
     on = claude_runner._config_fingerprint(agent)
     assert off != on
+
+
+def test_config_fingerprint_includes_knowledge_dir(monkeypatch):
+    agent = make_agent()
+    before = claude_runner._config_fingerprint(agent)
+    monkeypatch.setattr(app_settings, "app_knowledge_dir", Path("/tmp/kb-a"))
+    first = claude_runner._config_fingerprint(agent)
+    monkeypatch.setattr(app_settings, "app_knowledge_dir", Path("/tmp/kb-b"))
+    second = claude_runner._config_fingerprint(agent)
+    assert before != first != second
 
 
 @pytest.mark.asyncio
@@ -1550,25 +1574,11 @@ async def test_restricted_agent_without_knowledge_omits_server(tmp_path):
     assert "mcp__knowledge" not in captured[0].allowed_tools
 
 
-def test_sandbox_available_platforms(monkeypatch):
-    monkeypatch.setattr(claude_runner.sys, "platform", "darwin")
-    assert claude_runner._sandbox_available() is True
-
-    monkeypatch.setattr(claude_runner.sys, "platform", "linux")
-    monkeypatch.setattr(claude_runner.shutil, "which", lambda name: f"/usr/bin/{name}")
-    assert claude_runner._sandbox_available() is True
-
-    monkeypatch.setattr(claude_runner.shutil, "which", lambda name: None)
-    assert claude_runner._sandbox_available() is False
-
-    monkeypatch.setattr(claude_runner.sys, "platform", "win32")
-    assert claude_runner._sandbox_available() is False
-
-
 @pytest.mark.asyncio
-async def test_restricted_agent_gets_bash_sandbox(tmp_path, monkeypatch):
+async def test_restricted_agent_gets_fenced_bash_sandbox(tmp_path, monkeypatch):
     await init_db()
-    monkeypatch.setattr(claude_runner, "_sandbox_available", lambda: True)
+    monkeypatch.setattr(sandbox_status, "available", lambda: True)
+    monkeypatch.setattr(sandbox_status, "cli_supports_sandbox", lambda: True)
     captured = []
     agent = make_agent()
     agent.access = "workspace"
@@ -1585,12 +1595,28 @@ async def test_restricted_agent_gets_bash_sandbox(tmp_path, monkeypatch):
     assert sandbox["autoAllowBashIfSandboxed"] is True
     assert sandbox["allowUnsandboxedCommands"] is False
     assert sandbox["failIfUnavailable"] is True
+    filesystem = sandbox["filesystem"]
+    assert "allowWrite" not in filesystem
+    for path in (
+        app_settings.knowledge_dir,
+        tmp_path / ".env",
+        app_settings.app_data_dir / "settings.json",
+        app_settings.app_data_dir / "settings.json.bak",
+        app_settings.app_data_dir / "settings.json.tmp",
+        app_settings.app_data_dir / "settings.json.bak.tmp",
+    ):
+        resolved = str(path.expanduser().resolve())
+        assert resolved in filesystem["denyRead"]
+        assert resolved in filesystem["denyWrite"]
 
 
 @pytest.mark.asyncio
-async def test_restricted_agent_without_sandbox_deps_warns(tmp_path, monkeypatch, caplog):
+async def test_missing_sandbox_deps_configures_fail_closed(
+    tmp_path, monkeypatch, caplog
+):
     await init_db()
-    monkeypatch.setattr(claude_runner, "_sandbox_available", lambda: False)
+    monkeypatch.setattr(sandbox_status, "available", lambda: False)
+    monkeypatch.setattr(sandbox_status, "cli_supports_sandbox", lambda: True)
     captured = []
     agent = make_agent()
     agent.access = "workspace"
@@ -1600,17 +1626,23 @@ async def test_restricted_agent_without_sandbox_deps_warns(tmp_path, monkeypatch
         client_factory=lambda options: captured.append(options)
         or FakeClient([ResultMessage()]),
     )
-    with caplog.at_level("WARNING"):
+    with caplog.at_level("ERROR"):
         await runner.run(make_turn(), TurnStream())
 
-    assert captured[0].sandbox is None
-    assert any("without a Bash sandbox" in record.message for record in caplog.records)
+    assert captured[0].sandbox["failIfUnavailable"] is True
+    assert any(
+        "sandbox dependencies are missing" in record.message
+        for record in caplog.records
+    )
 
 
 @pytest.mark.asyncio
-async def test_full_agent_gets_no_sandbox(tmp_path, monkeypatch):
+async def test_full_agent_gets_fenced_bash_sandbox_with_home_write(
+    tmp_path, monkeypatch
+):
     await init_db()
-    monkeypatch.setattr(claude_runner, "_sandbox_available", lambda: True)
+    monkeypatch.setattr(sandbox_status, "available", lambda: True)
+    monkeypatch.setattr(sandbox_status, "cli_supports_sandbox", lambda: True)
     captured = []
     runner = ClaudeTurnRunner(
         store=FakeStore(make_agent()),
@@ -1619,7 +1651,36 @@ async def test_full_agent_gets_no_sandbox(tmp_path, monkeypatch):
         or FakeClient([ResultMessage()]),
     )
     await runner.run(make_turn(), TurnStream())
-    assert captured[0].sandbox is None
+
+    filesystem = captured[0].sandbox["filesystem"]
+    assert filesystem["allowWrite"] == [str(Path.home().resolve())]
+    assert (
+        str(app_settings.knowledge_dir.expanduser().resolve())
+        in filesystem["denyRead"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_old_cli_disables_bash(tmp_path, monkeypatch, caplog):
+    await init_db()
+    monkeypatch.setattr(sandbox_status, "available", lambda: True)
+    monkeypatch.setattr(sandbox_status, "cli_supports_sandbox", lambda: False)
+    monkeypatch.setattr(sandbox_status, "cli_version", lambda: "2.1.100")
+    captured = []
+    runner = ClaudeTurnRunner(
+        store=FakeStore(make_agent()),
+        home=tmp_path,
+        client_factory=lambda options: captured.append(options)
+        or FakeClient([ResultMessage()]),
+    )
+    with caplog.at_level("ERROR"):
+        await runner.run(make_turn(), TurnStream())
+
+    assert captured[0].disallowed_tools == ["Bash"]
+    assert any(
+        "lacks Bash sandbox support" in record.message
+        for record in caplog.records
+    )
 
 
 @pytest.mark.asyncio
@@ -1652,8 +1713,12 @@ async def test_manual_turn_keeps_command_interpolation(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_full_access_agent_keeps_bypass_and_no_hooks(tmp_path):
+async def test_full_access_agent_keeps_bypass_with_fence_hook(
+    tmp_path, monkeypatch
+):
     await init_db()
+    monkeypatch.setattr(sandbox_status, "available", lambda: True)
+    monkeypatch.setattr(sandbox_status, "cli_supports_sandbox", lambda: True)
     captured = []
     runner = ClaudeTurnRunner(
         store=FakeStore(make_agent()),
@@ -1663,8 +1728,35 @@ async def test_full_access_agent_keeps_bypass_and_no_hooks(tmp_path):
     )
     await runner.run(make_turn(), TurnStream())
 
-    assert captured[0].permission_mode == "bypassPermissions"
-    assert not captured[0].hooks
+    options = captured[0]
+    assert options.permission_mode == "bypassPermissions"
+    matchers = options.hooks["PreToolUse"]
+    assert matchers[0].on_failure == "block"
+    hook = matchers[0].hooks[0]
+    deny = await hook(
+        {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Read",
+            "tool_input": {
+                "file_path": str(app_settings.app_data_dir / "settings.json")
+            },
+            "tool_use_id": "tool-1",
+        },
+        "tool-1",
+        {},
+    )
+    assert deny["hookSpecificOutput"]["permissionDecision"] == "deny"
+    allow = await hook(
+        {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Read",
+            "tool_input": {"file_path": "notes.md"},
+            "tool_use_id": "tool-1",
+        },
+        "tool-1",
+        {},
+    )
+    assert allow == {}
 
 
 def test_config_fingerprint_includes_access():

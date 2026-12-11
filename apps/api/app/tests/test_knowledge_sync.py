@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 from pathlib import Path
 
 import httpx
 import pytest
 
+from app.services import knowledge_sync
 from app.services.knowledge_sync import (
     KnowledgeSettings,
     KnowledgeSync,
@@ -691,4 +693,57 @@ async def test_runtime_resets_mirror_when_remote_changes(tmp_path: Path) -> None
 
     assert not (local / "old.md").exists()
     assert (local / "new.md").read_bytes() == b"new"
-    assert list(tmp_path.glob("knowledge.old-*"))
+    assert not list(tmp_path.glob("knowledge.old-*"))
+
+
+async def test_runtime_logs_failure_to_clear_old_mirror(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    local = tmp_path / "knowledge"
+    local.mkdir()
+    (local / "old.md").write_text("old", encoding="utf-8")
+    state = tmp_path / "state.json"
+    state.write_text(
+        json.dumps({"version": 1, "remote_key": "old-key", "files": {}}),
+        encoding="utf-8",
+    )
+    dav = FakeDav({"new.md": b"new"})
+    config = KnowledgeSettings(
+        enabled=True,
+        webdav_url="https://dav.example.com/dav/",
+        username="user",
+        password="pass",
+        root="notes",
+        interval_seconds=30,
+    )
+
+    async def loader() -> KnowledgeSettings:
+        return config
+
+    def fail_rmtree(path, *args, **kwargs):
+        raise OSError("busy")
+
+    monkeypatch.setattr(knowledge_sync.shutil, "rmtree", fail_rmtree)
+    runtime = KnowledgeSyncRuntime(
+        config_loader=loader,
+        client_factory=lambda settings: dav,
+        local_dir=local,
+        state_path=state,
+    )
+    with caplog.at_level(logging.WARNING, logger="app.services.knowledge_sync"):
+        await runtime.start()
+        for _ in range(50):
+            if runtime.last_sync_at:
+                break
+            await asyncio.sleep(0.02)
+        await runtime.stop()
+
+    # The old state was dropped and rewritten for the new remote; the failed
+    # deletion left the old mirror in place.
+    rewritten = json.loads(state.read_text(encoding="utf-8"))
+    assert rewritten.get("remote_key") != "old-key"
+    assert (local / "old.md").exists()
+    assert any(
+        "cannot clear old mirror" in record.getMessage()
+        for record in caplog.records
+    )

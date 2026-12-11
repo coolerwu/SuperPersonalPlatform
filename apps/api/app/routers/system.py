@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, Request
 
 from app import APP_VERSION
 from app.auth import require_auth
 from app.config import settings
+from app.services import sandbox_status
 from app.services.claude_env import claude_paths
 from app.services.settings_store import SettingsStore, get_settings_store
 
@@ -35,6 +38,11 @@ def _transcript_count() -> int:
 async def system_info(request: Request) -> dict[str, object]:
     snapshot = await _store(request).get()
     knowledge = getattr(request.app.state, "knowledge", None)
+    sandbox = getattr(request.app.state, "sandbox_status", None)
+    if sandbox is None:
+        # The warm-up in the lifespan normally fills this; the fallback runs
+        # the CLI version probe off the event loop.
+        sandbox = await asyncio.to_thread(sandbox_status.status)
     active_agents = [
         agent for agent in snapshot.agents if agent.status != "archived"
     ]
@@ -69,4 +77,5 @@ async def system_info(request: Request) -> dict[str, object]:
         "knowledge": knowledge.status()
         if knowledge is not None
         else {"enabled": False, "local_dir": str(settings.knowledge_dir)},
+        "sandbox": sandbox,
     }

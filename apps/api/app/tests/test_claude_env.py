@@ -65,8 +65,11 @@ def test_build_env_full_dict(tmp_path):
         "CLAUDE_CODE_SUBAGENT_MODEL": "deepseek-flash",
         "CLAUDE_CODE_EFFORT_LEVEL": "max",
         "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "786432",
+        "APP_AUTH_TOKEN": "",
+        "LLM_API_KEY": "",
+        "KB_WEBDAV_PASSWORD": "",
     }
-    assert len(env) == 11
+    assert len(env) == 14
 
 
 def test_build_env_without_long_context_suffix(tmp_path):
@@ -92,7 +95,19 @@ def test_build_env_drops_blank_provider_values(tmp_path):
         "TMPDIR",
         "CLAUDE_CODE_EFFORT_LEVEL",
         "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+        "APP_AUTH_TOKEN",
+        "LLM_API_KEY",
+        "KB_WEBDAV_PASSWORD",
     }
+
+
+def test_build_env_masks_inherited_platform_secrets(tmp_path):
+    # The SDK merges options.env over the platform process environment, so an
+    # explicit empty value is what keeps Agent Bash from reading the service's
+    # EnvironmentFile secrets via ``env``.
+    env = build_claude_env(_agent(), home=tmp_path)
+    for key in ("APP_AUTH_TOKEN", "LLM_API_KEY", "KB_WEBDAV_PASSWORD"):
+        assert env[key] == ""
 
 
 def test_workspace_for_uses_agent_id(tmp_path):

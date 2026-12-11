@@ -489,6 +489,13 @@ export type SystemInfo = {
     runs: number;
   };
   capabilities: Record<string, boolean>;
+  sandbox: {
+    available: boolean;
+    cli_version: string;
+    supported: boolean;
+    minimum_cli_version: string;
+    reason: string;
+  };
 };
 
 export type KnowledgeConfig = {

@@ -85,7 +85,7 @@ npm run dev
 ## 现行能力概览
 
 - **Chat**：流式输出、历史会话与归档（归档会话收进侧栏底部折叠分组，收到新消息自动恢复）、停止、运行中排队追问（可单条撤回）、Markdown/公式渲染、附件、整条与划词引用、语音输入；刷新时同进程重放当前轮缓冲，SSE 断线按事件序号续传。
-- **多 Agent**：每个 Agent 独立工作区、会话目录、instructions、Provider、权限档位、可选的单轮最大轮数与知识库工具开关；`active` / `paused` / `archived` 三种状态。
+- **多 Agent**：每个 Agent 独立工作区、会话目录、instructions、Provider、权限档位、可选的单轮最大轮数与知识库工具开关；`active` / `paused` / `archived` 三种状态。所有 Agent 的 Bash 都跑在 OS 沙箱里，知识库目录、`.env` 与 `settings.json` 对直接读写一律关闭。
 - **聊天可观测性**：刷新后可在「执行过程」里懒加载查看子 Agent 的完整记录；后台任务可单独停止；输入框上方显示当前会话的上下文用量。
 - **工具页**：内置工具、MCP、技能与插件都来自运行时；MCP 状态优先显示活跃会话的实时结果，连接失败的 server 可在页面上重连。
 - **执行核**：`ClaudeSDKClient`；同一会话串行、不同会话并发；重启后按 `running_sessions` 租约自动 resume。
@@ -95,7 +95,7 @@ npm run dev
 - **技能与插件**：全局技能库（带 seed 哈希跟踪）与官方插件集市；工具以运行时 init frame 为准。
 - **工具**：平台业务工具（回测、行情、交易记录、资产配置、缠论，共 19 个）、浏览器工具（13 个）与知识库工具（16 个，按 Agent 开关挂载）经进程内 MCP 提供；地图为高德官方 HTTP MCP（可选）。
 - **记忆**：全局规则（`claude/CLAUDE.md`）与 Agent 记忆（`workspaces/<agent_id>/CLAUDE.md`）；Claude auto memory 只读展示。
-- **知识库与随机笔记**：WebDAV 双向镜像。Agent 配置页的「知识库工具」开关默认关闭；打开后该 Agent 可通过知识库工具检索、分段读取、新建、片段修改、追加、复制、移动、批量移动与单篇删除笔记，也能读取 png/jpg/jpeg/gif/webp 图片；删除只到单篇笔记或单个附件，不删目录、不做级联。它还带一个只读的 `manual` 工具，返回使用手册（工具清单、首次使用顺序、写入与索引约定），以及只读的 `status` 工具查看同步状态；工具描述会引导它先调 `manual`，再按手册去读根目录的 `README.md` 与索引 `index.md`（两份文件都由你维护，平台不生成）。`/knowledge` 页面随机展示一篇笔记，按 Obsidian 方言渲染（图片嵌入、双链、frontmatter），可带原文追问。
+- **知识库与随机笔记**：WebDAV 双向镜像。Agent 配置页的「知识库工具」开关默认关闭；打开后该 Agent 可通过知识库工具检索、分段读取、新建、片段修改、追加、复制、移动、批量移动与单篇删除笔记，也能读取 png/jpg/jpeg/gif/webp 图片；删除只到单篇笔记或单个附件，不删目录、不做级联。**知识库工具是唯一通道**：镜像目录属于禁区，未开启开关的 Agent 完全无法访问，开启的 Agent 也不能用文件工具或 Bash 直接读写。它还带一个只读的 `manual` 工具，返回使用手册（工具清单、首次使用顺序、写入与索引约定），以及只读的 `status` 工具查看同步状态；工具描述会引导它先调 `manual`，再按手册去读根目录的 `README.md` 与索引 `index.md`（两份文件都由你维护，平台不生成）。`/knowledge` 页面随机展示一篇笔记，按 Obsidian 方言渲染（图片嵌入、双链、frontmatter），可带原文追问。镜像重置不再保留 `.old-*` 备份。
 - **业务页面**：回测、交易记录、资产配置、缠论图，均不绑定 Agent。
 - **不包含**：平台自带搜索工具、`add_dirs`、rubric 质检、QuickJS eval、会话全文搜索、Run 历史、消息时间戳、进程重启后继续看当前输出。
 
@@ -123,6 +123,7 @@ python3.12 -m venv .venv
 mkdir -p ~/.super-personal-platform/data
 cp deploy/.env.example ~/.super-personal-platform/.env
 # 编辑 ~/.super-personal-platform/.env，填 APP_AUTH_TOKEN、LLM_API_KEY、LLM_BASE_URL、LLM_MODEL
+# LLM_* 与 KB_WEBDAV_* 只在首启种子 settings.json；之后可删掉，只留 APP_AUTH_TOKEN（与代理/可选参数）
 # 需要代理时设置 HTTP_PROXY / HTTPS_PROXY（生产机可用 http://192.168.1.2:7893）
 # 语音输入需要 ffmpeg/ffprobe；知识库优先在配置页「知识库」分区配置
 cp deploy/agent-command-center.service ~/.config/systemd/user/
@@ -159,9 +160,21 @@ curl --noproxy '*' http://127.0.0.1:8888/api/health
 
 `deploy/agent-command-center.service` 使用 `~/.super-personal-platform/.env` 作为 `EnvironmentFile`，并强制 `APP_DATA_DIR` / `APP_DATABASE_URL` 指向 `~/.super-personal-platform/data/`。用户级服务依赖 linger（`loginctl show-user qiuqiu -p Linger` 应为 `yes`）。
 
-### 受限 Agent 的 Bash 沙箱
+### Agent 的 Bash 沙箱与禁区
 
-受限 Agent（`access="workspace"`）的 Bash 命令跑在 OS 沙箱里：macOS 用 seatbelt，Linux 用 bubblewrap + socat。宿主机缺依赖时平台记 warning 并按原行为运行；装好依赖并重启后自动启用。Ubuntu 24.04 默认的 AppArmor 策略会限制非特权 user namespace，需要：
+所有 Agent（包括 `default` 与 full 档）的 Bash 命令都跑在 OS 沙箱里：macOS 用 seatbelt，Linux 用 bubblewrap + socat。沙箱是 fail-closed 的：宿主机缺依赖时 Bash 命令逐条失败；Claude CLI 低于最低版本（2.1.149）时该 Agent 的 Bash 工具被移除。两种情况都记错误日志，不会静默退回无沙箱；`GET /api/system` 的 `sandbox` 字段与设置页「运行环境」能看到检查结果。
+
+沙箱对以下路径同时禁读、禁写（Bash 及其子进程无论怎么拼接路径都碰不到）：
+
+- 知识库同步目录（`APP_KNOWLEDGE_DIR`，默认 `~/.super-personal-platform/knowledge`）
+- `~/.super-personal-platform/.env`
+- `~/.super-personal-platform/data/settings.json`、`settings.json.bak` 与写入临时文件
+
+文件工具（Read / Write / Edit / Glob / Grep 等）由 PreToolUse hook 拒绝同一组路径；知识库只能经 `knowledge` 工具访问。全权 Agent 的 Bash 仍可写 home 下的其他路径（沙箱放行 `~/`），受限 Agent 保持工作区 + tmp；`denyWrite` 优先于放行。Bash 读取禁区之外的路径不受限，Task 与插件工具仍可能越界，属于已知限制。
+
+平台密钥也不会通过环境变量泄出：SDK 子进程会继承服务进程的环境（生产的 systemd `EnvironmentFile` 里有 `.env`），runner 把 `APP_AUTH_TOKEN`、`LLM_API_KEY`、`KB_WEBDAV_PASSWORD` 在 CLI 环境里遮蔽为空值，Agent Bash 的 `env` 读不到它们；Agent 自己的 Provider Key 仍以 `ANTHROPIC_AUTH_TOKEN` 下发，因为 CLI 需要它。
+
+Ubuntu 24.04 默认的 AppArmor 策略会限制非特权 user namespace，需要：
 
 ```bash
 sudo apt-get install -y bubblewrap socat
@@ -169,7 +182,16 @@ printf 'abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile bwrap /usr/bin/bwra
 sudo systemctl reload apparmor
 ```
 
-沙箱只约束受限 Agent 的 Bash，文件工具仍由工作区 hook 限制；沙箱内命令不能自行绕过。已验证：工作区外写入被拒绝（只读文件系统）、工作区内正常；读取不受沙箱限制（凭据类文件由 CLI 拒绝清单处理）；网络默认阻断，`curl` 会收到 `deny network-outbound`。受限 Agent 因此无法在 Bash 里 `git pull` / `pip install`，需要联网时用 `WebSearch`/`WebFetch` 或后续配置域名白名单。
+已验证与注意：
+
+- Bash 写 home 之外的系统路径仍受普通用户权限限制；仓库内 `git add/commit` 正常，`.git/hooks` 与 `.git/config` 受沙箱保护（`git config --local` 会失败）。
+- 受限 Agent 的网络默认阻断，`curl` 会收到 `deny network-outbound`；需要联网时用 `WebSearch`/`WebFetch`。full 档在 bypass 模式下网络默认放行。
+- Bash 给 home 写权限会让沙箱默认隐藏的凭据（`~/.ssh`、`~/.aws` 等）重新可读，与之前无沙箱的 full Agent 一致。
+- 被遮蔽的密钥变量在 Agent Bash 里是空字符串而不是不存在；同用户进程的环境仍受操作系统权限约束，彻底隔离要靠独立用户/容器。
+- 平台 Agent 在宿主机上执行 `deploy/prod.sh health|retention|smoke-archive` 会失败（脚本读 `.env` 取 token）；`pull|install|restart|status|logs` 不受影响。
+- 升级到本版本时，如果旧版本留下过 `.old-*` 备份，手动清一次：`rm -rf ~/.super-personal-platform/knowledge.old-*`。
+- 镜像重置不再保留备份：换 WebDAV 地址/账号/根目录、state 丢失或损坏时会直接清空旧镜像，未同步的本地修改会丢失。
+- 切换 `APP_KNOWLEDGE_DIR` 后旧目录不再自动保留；确认新目录同步正常后手动删除旧目录。
 
 ### 回滚与重建
 

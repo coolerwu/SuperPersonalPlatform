@@ -10,6 +10,11 @@ read ``CLAUDE_CONFIG_DIR`` from the *process* environment, while CLI
 subprocesses read the env passed in ``options.env``. Both must point at the same
 directory, so startup should call :func:`install_claude_process_env` in addition
 to passing :func:`build_claude_env` to the SDK.
+
+Platform credentials never reach the CLI environment: :data:`SECRET_ENV_KEYS`
+are masked with empty values so their inherited copies cannot be read from
+Agent Bash. The Agent's own provider key still arrives as
+``ANTHROPIC_AUTH_TOKEN`` because the CLI needs it.
 """
 
 from __future__ import annotations
@@ -19,6 +24,12 @@ from pathlib import Path
 
 from app.config import APP_HOME, settings as app_settings
 from app.services.settings_store import AgentSection
+
+# Secrets a service EnvironmentFile (systemd ``EnvironmentFile=.../.env``)
+# places in the platform process. The SDK merges ``options.env`` over the
+# inherited environment, so an explicit empty value masks them; without it
+# Agent Bash could read them with ``env`` despite the ``.env`` file fence.
+SECRET_ENV_KEYS = ("APP_AUTH_TOKEN", "LLM_API_KEY", "KB_WEBDAV_PASSWORD")
 
 
 def claude_paths(home: Path | None = None) -> dict[str, Path]:
@@ -62,7 +73,10 @@ def build_claude_env(
         "CLAUDE_CODE_EFFORT_LEVEL": "max",
         "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "786432",
     }
-    return {key: value for key, value in env.items() if value}
+    return {
+        **{key: value for key, value in env.items() if value},
+        **{key: "" for key in SECRET_ENV_KEYS},
+    }
 
 
 def install_claude_process_env(home: Path | None = None) -> Path:

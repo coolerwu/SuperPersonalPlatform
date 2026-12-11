@@ -1,10 +1,10 @@
 """Two-way sync between a WebDAV folder (Nutstore) and a local mirror.
 
-Agents reach the mirror at ``~/.super-personal-platform/knowledge/`` with the
-normal file tools; a background task reconciles it with WebDAV every few
-minutes. Deletions propagate both ways, but a local deletion is only applied
-to the remote after two consecutive syncs confirm it, and bulk deletions are
-restored instead of propagated. Credentials never leave this process.
+Agents reach the mirror only through the ``knowledge`` MCP server; a
+background task reconciles it with WebDAV every few minutes. Deletions
+propagate both ways, but a local deletion is only applied to the remote after
+two consecutive syncs confirm it, and bulk deletions are restored instead of
+propagated. Credentials never leave this process.
 """
 
 from __future__ import annotations
@@ -1004,18 +1004,18 @@ class KnowledgeSyncRuntime:
         except Exception:
             logger.warning("knowledge sync: failed to close WebDAV client", exc_info=True)
 
-    def _prepare_remote(self, config: KnowledgeSettings) -> str:
+    async def _prepare_remote(self, config: KnowledgeSettings) -> str:
         """Return the remote identity key, resetting stale mirrors when needed."""
         key = _remote_key(config)
         state = self.state_path
         if not state.exists():
             if self.local_dir.exists() and any(self.local_dir.iterdir()):
-                self._reset_mirror("missing state")
+                await self._reset_mirror("missing state")
             return key
         try:
             data = json.loads(state.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            self._reset_mirror("unreadable state")
+            await self._reset_mirror("unreadable state")
             return key
         stored = data.get("remote_key") if isinstance(data, dict) else None
         if not stored:
@@ -1033,30 +1033,26 @@ class KnowledgeSyncRuntime:
                     )
             return key
         if stored != key:
-            self._reset_mirror("remote changed")
+            await self._reset_mirror("remote changed")
         return key
 
-    def _reset_mirror(self, reason: str) -> None:
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    async def _reset_mirror(self, reason: str) -> None:
+        """Clear the stale mirror and its state; no backups are kept.
+
+        Local edits that were never synced are lost with the old mirror. The
+        deletion runs off the event loop because a large mirror can take a
+        while to remove.
+        """
         if self.local_dir.exists():
-            target = self.local_dir.with_name(f"{self.local_dir.name}.old-{stamp}")
-            counter = 1
-            while target.exists():
-                target = self.local_dir.with_name(
-                    f"{self.local_dir.name}.old-{stamp}-{counter}"
-                )
-                counter += 1
             try:
-                self.local_dir.rename(target)
-                logger.info("knowledge sync: moved old mirror to %s (%s)", target, reason)
+                await asyncio.to_thread(shutil.rmtree, self.local_dir)
+                logger.info("knowledge sync: cleared old mirror (%s)", reason)
             except OSError:
-                logger.exception("knowledge sync: cannot move old mirror aside")
-        if self.state_path.exists():
-            target = self.state_path.with_name(f"{self.state_path.name}.old-{stamp}")
-            try:
-                self.state_path.rename(target)
-            except OSError:
-                logger.exception("knowledge sync: cannot move old state aside")
+                logger.exception("knowledge sync: cannot clear old mirror")
+        try:
+            self.state_path.unlink(missing_ok=True)
+        except OSError:
+            logger.exception("knowledge sync: cannot clear old state")
 
     async def _loop(self) -> None:
         while not self._stop.is_set():
@@ -1081,7 +1077,7 @@ class KnowledgeSyncRuntime:
                     self.enabled = True
                     if self.sync is None or config.signature != self._signature:
                         await self._close_client()
-                        remote_key = self._prepare_remote(config)
+                        remote_key = await self._prepare_remote(config)
                         self._client = self._client_factory(config)
                         self.sync = KnowledgeSync(
                             client=self._client,

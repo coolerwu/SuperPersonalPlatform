@@ -4,6 +4,7 @@ import json
 import logging
 import sqlite3
 import stat
+from pathlib import Path
 
 import pytest
 
@@ -624,3 +625,55 @@ async def test_update_asr_returns_state_and_enforces_key(tmp_path):
     section = await store.update_asr(clear_api_key=True)
     assert section.enabled is False
     assert section.api_key == ""
+
+
+@pytest.mark.asyncio
+async def test_atomic_write_uses_deterministic_temp_names(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    store = JsonStore(path)
+    seen: list[tuple[str, str]] = []
+    real_replace = settings_store_module.os.replace
+
+    def spy(src, dst):
+        seen.append((Path(src).name, Path(dst).name))
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(settings_store_module.os, "replace", spy)
+
+    await store.update(
+        lambda data: data.update({"runtime": {"session_retention_days": 7}})
+    )
+    await store.update(
+        lambda data: data.update({"runtime": {"session_retention_days": 8}})
+    )
+
+    assert ("settings.json.tmp", "settings.json") in seen
+    assert ("settings.json.bak.tmp", "settings.json.bak") in seen
+
+
+@pytest.mark.asyncio
+async def test_atomic_write_cleans_temp_on_failure(tmp_path):
+    path = tmp_path / "settings.json"
+    store = JsonStore(path)
+
+    with pytest.raises(TypeError):
+        await store.update(lambda data: data.update({"bad": {1, 2}}))
+
+    assert not (tmp_path / "settings.json.tmp").exists()
+    assert not (tmp_path / "settings.json.bak.tmp").exists()
+
+
+@pytest.mark.asyncio
+async def test_atomic_write_refuses_symlinked_temp_file(tmp_path):
+    path = tmp_path / "settings.json"
+    victim = tmp_path / "victim.txt"
+    victim.write_text("secret", encoding="utf-8")
+    (tmp_path / "settings.json.tmp").symlink_to(victim)
+    store = JsonStore(path)
+
+    with pytest.raises(OSError):
+        await store.update(
+            lambda data: data.update({"runtime": {"session_retention_days": 7}})
+        )
+
+    assert victim.read_text(encoding="utf-8") == "secret"

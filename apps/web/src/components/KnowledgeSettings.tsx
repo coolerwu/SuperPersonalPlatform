@@ -244,13 +244,13 @@ export function KnowledgeSettings() {
         </div>
       </form>
       <div className="hint">
-        WebDAV 密码保存在 app.db，与 Provider 密钥相同，不会回传前端、不写日志；留空表示不修改。
-        保存后立即唤醒同步；Agent 用文件工具直接读写知识库镜像目录。
+        WebDAV 密码保存在 data/settings.json，与 Provider 密钥相同，不会回传前端、不写日志；留空表示不修改。
+        保存后立即唤醒同步；Agent 只能通过知识库工具访问镜像目录，直接文件访问会被拒绝。
       </div>
       <div className="hint">
         坚果云免费账号限制约每 30 分钟 600 次 WebDAV 请求（所有第三方应用共享），平台已自动限速；
         首次同步大目录会持续较长时间，建议根目录只指向笔记子目录。遇到限流会暂停约 30 分钟后自动重试。
-        更改 WebDAV 地址、账号或根目录会重置本地镜像，旧镜像保留为备份。
+        更改 WebDAV 地址、账号或根目录会重置本地镜像，旧镜像会被清空。
       </div>
     </>
   );

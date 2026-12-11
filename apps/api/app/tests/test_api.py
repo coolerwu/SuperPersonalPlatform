@@ -161,6 +161,14 @@ def test_provider_create_and_system_info(client) -> None:
         assert info["skills_root"]
         assert info["counts"]["providers"] == 1
         assert info["counts"]["agents"] >= 1
+        assert info["sandbox"]["minimum_cli_version"] == "2.1.149"
+        assert set(info["sandbox"]) == {
+            "available",
+            "cli_version",
+            "supported",
+            "minimum_cli_version",
+            "reason",
+        }
         assert info["knowledge"]["enabled"] is False
         assert info["knowledge"]["local_dir"]
     finally:

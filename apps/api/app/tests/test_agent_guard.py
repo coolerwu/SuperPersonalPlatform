@@ -164,3 +164,113 @@ def test_installed_mcp_server_names_tolerates_missing_or_bad_metadata(tmp_path):
     meta.parent.mkdir(parents=True)
     meta.write_text("not json", "utf-8")
     assert agent_guard.installed_mcp_server_names(tmp_path) == []
+
+
+def _fence(tmp_path: Path):
+    home = tmp_path / "home"
+    data = home / "data"
+    knowledge = home / "knowledge"
+    (knowledge / "notes").mkdir(parents=True)
+    data.mkdir(parents=True)
+    (knowledge / "notes" / "a.md").write_text("note", "utf-8")
+    (home / ".env").write_text("APP_AUTH_TOKEN=secret", "utf-8")
+    (data / "settings.json").write_text("{}", "utf-8")
+    (data / "settings.json.bak").write_text("{}", "utf-8")
+    workspace = _workspace(tmp_path)
+    guard = agent_guard.fence_guard(
+        agent_guard.fence_paths(
+            knowledge_dir=knowledge, home=home, data_dir=data
+        ),
+        workspace=workspace,
+    )
+    return guard, home, data, knowledge, workspace
+
+
+def test_fence_paths_cover_knowledge_env_and_settings_files(tmp_path):
+    home = tmp_path / "home"
+    data = home / "data"
+    knowledge = home / "knowledge"
+
+    paths = agent_guard.fence_paths(
+        knowledge_dir=knowledge, home=home, data_dir=data
+    )
+
+    assert paths == [
+        knowledge.resolve(),
+        (home / ".env").resolve(),
+        (data / "settings.json").resolve(),
+        (data / "settings.json.bak").resolve(),
+        (data / "settings.json.tmp").resolve(),
+        (data / "settings.json.bak.tmp").resolve(),
+    ]
+
+
+def test_fence_guard_denies_direct_knowledge_and_credential_access(tmp_path):
+    guard, home, data, knowledge, workspace = _fence(tmp_path)
+
+    assert _denied(
+        _call(guard, "Read", {"file_path": str(knowledge / "notes" / "a.md")})
+    )
+    assert _denied(
+        _call(guard, "Write", {"file_path": str(knowledge / "new.md")})
+    )
+    assert _denied(_call(guard, "Read", {"file_path": str(home / ".env")}))
+    assert _denied(
+        _call(guard, "Read", {"file_path": str(data / "settings.json")})
+    )
+    assert _denied(
+        _call(guard, "Edit", {"file_path": str(data / "settings.json.bak")})
+    )
+    assert _denied(
+        _call(
+            guard,
+            "NotebookEdit",
+            {"notebook_path": str(knowledge / "notes" / "book.ipynb")},
+        )
+    )
+    assert _denied(
+        _call(guard, "MultiEdit", {"file_path": str(data / "settings.json")})
+    )
+    assert _denied(_call(guard, "Read", {"file_path": "../../home/.env"}))
+
+
+def test_fence_guard_denies_paths_that_cannot_be_resolved(tmp_path, monkeypatch):
+    guard, home, data, knowledge, workspace = _fence(tmp_path)
+    monkeypatch.setattr(agent_guard, "_resolve_candidate", lambda raw, base: None)
+
+    assert _denied(_call(guard, "Read", {"file_path": "loop.md"}))
+
+
+def test_fence_guard_denies_symlinks_and_climbing_globs(tmp_path):
+    guard, home, data, knowledge, workspace = _fence(tmp_path)
+    (workspace / "link.md").symlink_to(knowledge / "notes" / "a.md")
+
+    assert _denied(_call(guard, "Read", {"file_path": "link.md"}))
+    assert _denied(_call(guard, "Glob", {"path": str(knowledge)}))
+    assert _denied(
+        _call(guard, "Glob", {"path": str(home), "pattern": "knowledge/**"})
+    )
+    assert _denied(
+        _call(
+            guard,
+            "Glob",
+            {"path": str(workspace), "pattern": "../../home/knowledge/**"},
+        )
+    )
+    assert _denied(_call(guard, "Grep", {"path": str(data)}))
+
+
+def test_fence_guard_leaves_other_paths_and_mcp_tools_alone(tmp_path):
+    guard, home, data, knowledge, workspace = _fence(tmp_path)
+    (workspace / "notes.md").write_text("mine", "utf-8")
+
+    assert not _denied(_call(guard, "Read", {"file_path": "notes.md"}))
+    assert not _denied(_call(guard, "Write", {"file_path": "out.txt"}))
+    assert not _denied(
+        _call(guard, "Glob", {"path": str(workspace), "pattern": "**/*.md"})
+    )
+    assert not _denied(_call(guard, "Grep", {"path": str(workspace)}))
+    assert not _denied(
+        _call(guard, "mcp__knowledge__read", {"path": "notes/a.md"})
+    )
+    assert not _denied(_call(guard, "Bash", {"command": "echo hi"}))

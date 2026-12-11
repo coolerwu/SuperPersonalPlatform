@@ -353,7 +353,7 @@ export function SettingsPage(props: SettingsPageProps) {
             <div className="settings-card-head">
               <div>
                 <h2>知识库</h2>
-                <p>坚果云 WebDAV 镜像；Agent 用文件工具直接读写知识库目录。</p>
+                <p>坚果云 WebDAV 镜像；Agent 只能通过知识库工具访问，直接文件读写被拒绝。</p>
               </div>
             </div>
             <KnowledgeSettings />
@@ -402,7 +402,21 @@ export function SettingsPage(props: SettingsPageProps) {
                   <div><span>执行核</span><strong>{system.execution_core}</strong></div>
                   <div><span>数据库</span><strong>{system.database}</strong></div>
                   <div><span>单轮执行超时</span><strong>{system.run_timeout_seconds}s</strong></div>
+                  <div>
+                    <span>Bash 沙箱</span>
+                    <strong>
+                      {system.sandbox.available && system.sandbox.supported
+                        ? `启用 · CLI ${system.sandbox.cli_version}`
+                        : system.sandbox.supported
+                          ? "不可用 · Bash 将失败"
+                          : "已禁用 · CLI 不支持沙箱"}
+                    </strong>
+                  </div>
                 </div>
+
+                {system.sandbox.reason && (
+                  <div className="hint">{system.sandbox.reason}</div>
+                )}
 
                 <div className="system-counts">
                   {system.counts.providers} providers · {system.counts.agents} agents ·{" "}

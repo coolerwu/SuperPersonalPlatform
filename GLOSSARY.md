@@ -34,7 +34,7 @@
 **平台业务工具（`platform_tools`）** — 回测、行情、交易记录、资产配置、缠论共 19 个工具，经进程内 MCP server 以 `mcp__platform_tools__*` 暴露。
 **浏览器工具（`browser`）** — 平台进程内的 Playwright MCP server，`mcp__browser__*`；每个会话独立标签页，共享登录态。
 **地图工具（`amap`）** — 高德官方 HTTP MCP；启用且有 Key 时以 `mcp__amap__*` 出现。
-**知识库工具（`knowledge`）** — 平台进程内的知识库 MCP server，`mcp__knowledge__*`，共 16 个工具；按 Agent 配置页的知识库工具开关挂载，只在知识库目录内操作 `.md`/`.txt` 并读取受支持格式的图片；删除限于单篇笔记或单个附件；无参数的只读 `manual` 返回使用手册，`status` 返回同步状态。
+**知识库工具（`knowledge`）** — 平台进程内的知识库 MCP server，`mcp__knowledge__*`，共 16 个工具；按 Agent 配置页的知识库工具开关挂载。它是 Agent 接触知识库的**唯一通道**：镜像目录属于禁区，Bash 与文件工具的直接读写都会被拒绝。工具只在知识库目录内操作 `.md`/`.txt` 并读取受支持格式的图片；删除限于单篇笔记或单个附件；无参数的只读 `manual` 返回使用手册，`status` 返回同步状态。
 **笔记（note）** — 知识库内的 `.md` / `.txt` 文件，路径以知识库根为基准；知识库工具以它为检索、读取和写入的单位。笔记附件不属于笔记。
 **笔记附件** — 知识库中 `.md`/`.txt` 以外的普通文件（图片、PDF 等）。`remove` 只报告笔记引用的附件，`remove_attachment` 逐个显式删除，不做级联。
 **用户索引（index.md）** — 知识库根目录下由用户维护的分类与命名索引；平台不生成、不改写，只在使用手册里引导 Agent 读取并按现有格式维护条目。
@@ -43,7 +43,8 @@
 **全局规则** — `claude/CLAUDE.md`，跨 Agent，每次对话开头完整注入。
 **Agent 记忆** — `workspaces/<agent_id>/CLAUDE.md`，只对该 Agent 作为项目级 CLAUDE.md 加载。
 **auto memory** — Claude Code 自己管理的记忆（`claude/projects/<agent_id>/memory/`），平台只读展示。
-**知识库** — WebDAV 目录到 `knowledge/` 的双向镜像；Agent 经知识库工具检索、读取、新建、片段修改、追加、复制、移动与单篇删除其中的 `.md`/`.txt`，不能删除目录，也不能按模式批量改名。
+**知识库** — WebDAV 目录到 `knowledge/` 的双向镜像；Agent 经知识库工具检索、读取、新建、片段修改、追加、复制、移动与单篇删除其中的 `.md`/`.txt`，不能删除目录，也不能按模式批量改名。镜像目录属于禁区，Agent 不能用文件工具或 Bash 直接访问。
+**禁区（fence）** — 对所有 Agent 直接读写都关闭的平台路径：知识库镜像目录、`~/.super-personal-platform/.env`、`data/settings.json` 及其 `.bak` 与写入临时文件。Bash 由 OS 沙箱拒绝，文件工具由 PreToolUse hook 拒绝；知识库只能经 `knowledge` 工具访问。平台密钥变量（`APP_AUTH_TOKEN`、`LLM_API_KEY`、`KB_WEBDAV_PASSWORD`）在 Agent Bash 的环境里被置空。
 **同步轮次（sync round）** — 知识库同步的一次完整对账。本地删除要在连续两轮中对同一文件都得到确认，才会传播到远端。
 **批量删除保护** — 知识库同步的护栏：准备传播的本地删除达到 20 个且超过已跟踪文件一半时，视为本地镜像事故，不传播删除并从远端恢复本地文件。
 **随机笔记** — `/knowledge` 页面每次随机展示一篇知识库笔记；洗牌进度存在 `knowledge_deck.json`。
@@ -51,6 +52,6 @@
 
 ## 权限
 
-**沙箱（sandbox）** — 受限 Agent 的 bash 命令在操作系统层被限制可读写路径与网络；文件工具不受它约束，仍由工作区 hook 限制。
-**超级 Agent** — `access="full"`，`bypassPermissions`，不挂 hook。
-**受限 Agent** — `access="workspace"`，`dontAsk` + 工具白名单 + `PreToolUse` 路径 hook。首版 Bash、Task 与插件工具仍可越界，属于已知限制。
+**沙箱（sandbox）** — 所有 Agent 的 Bash 命令在操作系统层被限制可读写路径与网络（macOS seatbelt，Linux bubblewrap + socat）；知识库目录、`.env` 与 `settings.json` 对所有 Agent 禁读禁写。文件工具不受它约束，由 PreToolUse hook 拒绝同一组路径。沙箱起不来时 Bash 失败，不退回无沙箱。
+**超级 Agent** — `access="full"`，`bypassPermissions`，不挂工作区 hook；仍挂知识库与凭据禁区 hook，Bash 进沙箱。
+**受限 Agent** — `access="workspace"`，`dontAsk` + 工具白名单 + 工作区 hook。Bash 进沙箱，知识库与凭据路径禁读禁写；Bash 读取禁区之外的路径仍不受限，Task 与插件工具仍可越界，属于已知限制。
