@@ -380,6 +380,11 @@ async def test_manual_returns_workflow_without_touching_files(tmp_path):
     assert "知识库使用手册" in text
     assert "## 首次使用顺序" in text
     assert "index.md" in text
+    assert "唯一的约定与索引文件" in text
+    assert "没有 index.md 时" in text
+    assert "没有约定时放根目录" in text
+    assert "YYYY-MM-DD-标题.md" in text
+    assert "README.md" not in text
     assert "没有目录删除" in text
     assert "remove_attachment" in text
     assert "is_error" not in result
@@ -392,6 +397,41 @@ def test_descriptions_point_to_manual():
         knowledge_mcp._CREATE_DESCRIPTION,
     ):
         assert "manual" in description
+
+
+def test_create_description_points_to_index():
+    assert "index.md" in knowledge_mcp._CREATE_DESCRIPTION
+    assert "README" not in knowledge_mcp._CREATE_DESCRIPTION
+
+
+@pytest.mark.asyncio
+async def test_manual_index_workflow_creates_skeleton_note_and_entry(tmp_path):
+    tools = _tools(tmp_path)
+    manual = await tools["manual"].handler({})
+    assert "index.md" in manual["content"][0]["text"]
+
+    created = await tools["create"].handler(
+        {
+            "path": "index.md",
+            "content": "# 知识库索引\n\n## 约定\n\n## 索引\n",
+        }
+    )
+    assert created.get("is_error") is not True
+
+    note = await tools["create"].handler(
+        {"path": "我的笔记.md", "content": "# 我的笔记\n\n正文\n"}
+    )
+    assert note.get("is_error") is not True
+
+    updated = await tools["update"].handler(
+        {
+            "path": "index.md",
+            "old_text": "## 索引\n",
+            "new_text": "## 索引\n\n- [[我的笔记]]\n",
+        }
+    )
+    assert updated.get("is_error") is not True
+    assert "- [[我的笔记]]" in (tmp_path / "index.md").read_text("utf-8")
 
 
 def test_manual_lists_every_tool():
