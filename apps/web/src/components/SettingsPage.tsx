@@ -13,6 +13,7 @@ import { AsrSettings } from "./AsrSettings";
 import { DeleteAgentDialog } from "./DeleteAgentDialog";
 import { KnowledgeSettings } from "./KnowledgeSettings";
 import { MapsSettings } from "./MapsSettings";
+import { McpSettings } from "./McpSettings";
 import { ProviderCreateForm } from "./ProviderCreateForm";
 import { ProviderSettings } from "./ProviderSettings";
 
@@ -185,7 +186,7 @@ export function SettingsPage(props: SettingsPageProps) {
         <div>
           <div className="eyebrow">CONFIGURATION</div>
           <h1>配置</h1>
-          <p>Provider、Agent、知识库、地图和运行环境都集中在这里。</p>
+          <p>Provider、Agent、知识库、MCP 接入点、地图和运行环境都集中在这里。</p>
         </div>
         <button className="ghost-button" onClick={props.onClose}>返回对话</button>
       </header>
@@ -357,6 +358,18 @@ export function SettingsPage(props: SettingsPageProps) {
               </div>
             </div>
             <KnowledgeSettings />
+          </section>
+          )}
+
+          {tab === "mcp" && (
+          <section className="settings-card">
+            <div className="settings-card-head">
+              <div>
+                <h2>MCP 接入点</h2>
+                <p>让 ChatGPT 等外部 MCP 客户端经 OAuth 使用知识库工具；默认关闭。</p>
+              </div>
+            </div>
+            <McpSettings />
           </section>
           )}
 

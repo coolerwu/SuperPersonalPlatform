@@ -105,11 +105,26 @@ class ConversationSection(BaseModel):
     updated_at: str | None = None
 
 
+class PreRegisteredClientSection(BaseModel):
+    client_id: str = Field(min_length=1, max_length=300)
+    client_name: str = Field(default="", max_length=200)
+    redirect_uris: list[str] = Field(default_factory=list)
+
+
+class McpEndpointSection(BaseModel):
+    enabled: bool = False
+    public_base_url: str = ""
+    pre_registered_clients: list[PreRegisteredClientSection] = Field(
+        default_factory=list
+    )
+
+
 class PlatformSettings(BaseModel):
     runtime: RuntimeSection = Field(default_factory=RuntimeSection)
     knowledge: KnowledgeSection = Field(default_factory=KnowledgeSection)
     maps: MapsSection = Field(default_factory=MapsSection)
     asr: AsrSection = Field(default_factory=AsrSection)
+    mcp_endpoint: McpEndpointSection = Field(default_factory=McpEndpointSection)
     agents: list[AgentSection] = Field(default_factory=list)
     channels: list[ChannelSection] = Field(default_factory=list)
     channel_conversations: dict[str, ConversationSection] = Field(default_factory=dict)
@@ -316,6 +331,7 @@ def _parse(raw: dict[str, Any]) -> PlatformSettings:
         knowledge=_section(KnowledgeSection, raw.get("knowledge")),
         maps=_section(MapsSection, raw.get("maps")),
         asr=_section(AsrSection, raw.get("asr")),
+        mcp_endpoint=_section(McpEndpointSection, raw.get("mcp_endpoint")),
         agents=agents,
         channels=channels,
         channel_conversations=conversations,
@@ -401,6 +417,7 @@ def _merge_with_defaults(raw: dict[str, Any]) -> dict[str, Any]:
         ("runtime", RuntimeSection),
         ("knowledge", KnowledgeSection),
         ("maps", MapsSection),
+        ("mcp_endpoint", McpEndpointSection),
     ):
         current = raw.get(key)
         if isinstance(current, dict):
@@ -585,6 +602,14 @@ class SettingsStore:
 
         def mutate(data: dict[str, Any]) -> None:
             _dict_section(data, "knowledge").update(validated)
+
+        await self._json.update(mutate)
+
+    async def update_mcp_endpoint(self, **values: Any) -> None:
+        validated = _validated_update(McpEndpointSection, values)
+
+        def mutate(data: dict[str, Any]) -> None:
+            _dict_section(data, "mcp_endpoint").update(validated)
 
         await self._json.update(mutate)
 

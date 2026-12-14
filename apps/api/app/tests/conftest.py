@@ -31,11 +31,28 @@ from app.main import create_app  # noqa: E402  (env above must precede app impor
 @pytest.fixture(autouse=True)
 def _reset_settings_store():
     """Keep the module-level settings store from leaking between tests."""
-    from app.services import settings_store
+    from app.services import mcp_state, settings_store
 
     settings_store._settings_store = None
+    mcp_state._mcp_state = None
     yield
     settings_store._settings_store = None
+    mcp_state._mcp_state = None
+
+
+@pytest.fixture(autouse=True)
+def _reset_mcp_endpoint_limits():
+    """Reset OAuth codes, throttles and the gateway request counter."""
+    from app.services import mcp_gateway, mcp_oauth
+
+    mcp_oauth.reset_authorization_codes()
+    mcp_oauth.reset_rate_limits()
+    mcp_gateway.reset_request_limits()
+    yield
+    mcp_oauth.reset_authorization_codes()
+    mcp_oauth.reset_rate_limits()
+    mcp_gateway.reset_request_limits()
+    mcp_gateway.REQUEST_RATE_LIMITER.set_limit(60)
 
 
 @pytest.fixture

@@ -30,7 +30,9 @@ import type {
   MapsConfig,
   MarketProbe,
   MarketStatus,
+  McpEndpointState,
   McpLiveStatus,
+  McpPreRegisteredClient,
   MemoryDocument,
   AgentAutoMemory,
   Provider,
@@ -403,6 +405,21 @@ export const api = {
   syncKnowledge: () =>
     request<{ queued: boolean; status: KnowledgeStatus }>("/api/knowledge/sync", {
       method: "POST",
+    }),
+  getMcpEndpoint: () => request<McpEndpointState>("/api/mcp-endpoint"),
+  updateMcpEndpoint: (payload: {
+    enabled: boolean;
+    public_base_url: string;
+    pre_registered_clients: McpPreRegisteredClient[];
+  }) =>
+    request<McpEndpointState>("/api/mcp-endpoint", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  revokeMcpClient: (client_id: string) =>
+    request<McpEndpointState>("/api/mcp-endpoint/revoke", {
+      method: "POST",
+      body: JSON.stringify({ client_id }),
     }),
   getMapsConfig: () => request<MapsConfig>("/api/maps"),
   updateMapsConfig: (payload: {

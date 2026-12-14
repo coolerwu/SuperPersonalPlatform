@@ -1447,6 +1447,15 @@ def build_server(root: Path, runtime: Any | None = None) -> Any:
     return server
 
 
+def external_tools(root: Path, runtime: Any | None = None) -> list[Any]:
+    """Tool definitions for the external MCP endpoint.
+
+    The external gateway wraps the very same handlers and descriptions the
+    in-process server gives Agents, so both sides cannot drift apart.
+    """
+    return _build_tools(root, runtime)
+
+
 def allowed_tool_names() -> list[str]:
     """Prefixed names the model sees, used for the SDK allow list."""
     return [f"mcp__{SERVER_NAME}__{name}" for name in TOOL_NAMES]

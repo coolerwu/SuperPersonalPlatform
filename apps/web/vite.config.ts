@@ -15,6 +15,20 @@ export default defineConfig({
         target: "http://127.0.0.1:8000",
         changeOrigin: true,
       },
+      // The externally facing MCP endpoint and its OAuth flow live on the API
+      // process; proxying them keeps the dev server mirroring production.
+      "/mcp": {
+        target: "http://127.0.0.1:8000",
+        changeOrigin: true,
+      },
+      "/oauth": {
+        target: "http://127.0.0.1:8000",
+        changeOrigin: true,
+      },
+      "/.well-known": {
+        target: "http://127.0.0.1:8000",
+        changeOrigin: true,
+      },
     },
   },
   build: {

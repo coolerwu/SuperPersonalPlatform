@@ -512,6 +512,24 @@ class MapsConfigUpdate(BaseModel):
     clear_api_key: bool = False
 
 
+class McpPreRegisteredClientUpdate(BaseModel):
+    client_id: str = Field(min_length=1, max_length=300)
+    client_name: str = Field(default="", max_length=200)
+    redirect_uris: list[str] = Field(default_factory=list)
+
+
+class McpEndpointUpdate(BaseModel):
+    enabled: bool
+    public_base_url: str = Field(default="", max_length=500)
+    pre_registered_clients: list[McpPreRegisteredClientUpdate] = Field(
+        default_factory=list
+    )
+
+
+class McpClientRevokeRequest(BaseModel):
+    client_id: str = Field(min_length=1, max_length=500)
+
+
 class AsrConfigUpdate(BaseModel):
     enabled: bool | None = None
     api_key: str | None = Field(default=None, max_length=200)

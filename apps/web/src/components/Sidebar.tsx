@@ -642,6 +642,18 @@ export function Sidebar(props: SidebarProps) {
                 <span>知识库</span>
               </button>
               <button
+                className={`sidebar-action ${props.settingsActive && props.settingsTab === "mcp" ? "active" : ""}`}
+                onClick={() => props.onOpenSettingsTab("mcp")}
+              >
+                <span className="sidebar-action-icon">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1" />
+                    <path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1" />
+                  </svg>
+                </span>
+                <span>MCP 接入点</span>
+              </button>
+              <button
                 className={`sidebar-action ${props.settingsActive && props.settingsTab === "maps" ? "active" : ""}`}
                 onClick={() => props.onOpenSettingsTab("maps")}
               >

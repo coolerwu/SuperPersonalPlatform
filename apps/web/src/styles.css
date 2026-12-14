@@ -2261,6 +2261,19 @@ textarea {
   word-break: break-all;
 }
 
+.mcp-client-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 0.8fr) minmax(120px, 1fr) minmax(160px, 1.4fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+@media (max-width: 900px) {
+  .mcp-client-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .settings-provider-name {
   font-size: 13px;
   font-weight: 600;

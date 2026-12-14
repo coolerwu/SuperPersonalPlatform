@@ -2,6 +2,17 @@ import { FormEvent, useState } from "react";
 
 import { api, errorText } from "../api";
 
+// The OAuth consent flow sends unauthenticated users here with a `next`
+// parameter. Only same-site relative paths are honoured, so a crafted link
+// cannot turn the login page into an open redirect.
+export function safeNextPath(search: string): string {
+  const raw = new URLSearchParams(search).get("next") ?? "";
+  if (!raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) {
+    return "";
+  }
+  return raw;
+}
+
 export function Login({ onLogin }: { onLogin: () => void }) {
   const [token, setToken] = useState("");
   const [error, setError] = useState("");
@@ -14,6 +25,11 @@ export function Login({ onLogin }: { onLogin: () => void }) {
     setError("");
     try {
       await api.login(token.trim());
+      const next = safeNextPath(window.location.search);
+      if (next) {
+        window.location.replace(next);
+        return;
+      }
       onLogin();
     } catch (exc) {
       setError(errorText(exc));

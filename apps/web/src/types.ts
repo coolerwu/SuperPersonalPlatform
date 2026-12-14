@@ -18,6 +18,7 @@ export type SettingsTab =
   | "provider"
   | "agent"
   | "knowledge"
+  | "mcp"
   | "maps"
   | "asr"
   | "runtime";
@@ -534,6 +535,31 @@ export type KnowledgeStatus = {
 export type KnowledgeState = {
   config: KnowledgeConfig;
   status: KnowledgeStatus;
+};
+
+export type McpPreRegisteredClient = {
+  client_id: string;
+  client_name: string;
+  redirect_uris: string[];
+};
+
+export type McpEndpointConfig = {
+  enabled: boolean;
+  public_base_url: string;
+  pre_registered_clients: McpPreRegisteredClient[];
+};
+
+export type McpAuthorizedClient = {
+  client_id: string;
+  client_name: string;
+  scopes: string[];
+  created_at: string | null;
+  last_used_at: string | null;
+};
+
+export type McpEndpointState = {
+  config: McpEndpointConfig;
+  clients: McpAuthorizedClient[];
 };
 
 export type RandomNote = {

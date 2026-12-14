@@ -26,7 +26,7 @@
 
 ### 配置、密钥与数据
 
-- 平台配置在 `data/settings.json`（`runtime`、`knowledge`、`maps`、`asr`、`agents`、`channels`、`channel_conversations`）；单文件、单锁、临时文件 + fsync + `os.replace`，写前留 `.bak`；密钥字段只返回 `has_api_key` / `has_password` / `has_credentials`。`.env` 密钥仅在首次种子时复制到 `settings.json`，之后以文件为准，平台不回写 `.env`；首启后 `.env` 可精简为登录 token 与代理。见 ADR-0005。
+- 平台配置在 `data/settings.json`（`runtime`、`knowledge`、`maps`、`asr`、`agents`、`channels`、`channel_conversations`、`mcp_endpoint`）；单文件、单锁、临时文件 + fsync + `os.replace`，写前留 `.bak`；密钥字段只返回 `has_api_key` / `has_password` / `has_credentials`。`.env` 密钥仅在首次种子时复制到 `settings.json`，之后以文件为准，平台不回写 `.env`；首启后 `.env` 可精简为登录 token 与代理。见 ADR-0005。
 - 新库的 `app.db` 只创建五张表：`cron_jobs`、`channel_inbounds`、`channel_deliveries`、`backtests`、`running_sessions`；从旧版升级的库会保留未使用的旧表。`market.db` 行情缓存不变。
 - `instructions` 通过 SDK `system_prompt={type: preset, preset: claude_code, append: instructions}` 注入；修改 Agent/Provider 后关闭该 Agent 的空闲缓存 client；忙碌会话在下一次 turn 开始时按配置指纹（instructions + provider base_url/model/api_key + access + 知识库工具开关 + 知识库目录绝对路径 + 全局规则/Agent 记忆 mtime/size + 插件状态）检测并重建。
 - Agent 工作区固定 `workspaces/<agent_id>/`；归档保留工作区，彻底删除会删除工作区与 transcript 目录。
@@ -41,7 +41,14 @@
 
 ### 技能、插件、工具与记忆
 
-见 `docs/architecture/capabilities.md`：技能与种子技能、插件集市、平台业务工具、浏览器与地图工具、知识库工具、记忆、知识库、随机笔记。
+见 `docs/architecture/capabilities.md`：技能与种子技能、插件集市、平台业务工具、浏览器与地图工具、知识库工具、对外 MCP 接入点、记忆、知识库、随机笔记。
+
+### 对外 MCP 接入点
+
+- 供平台之外的 MCP 客户端（如 ChatGPT 自定义连接器）连接，与 Agent 使用的进程内 MCP server 无关；默认关闭，设置页「MCP 接入点」打开并填写 HTTPS 公网基址后，在现有 8888 端口上提供 `/mcp`、`/.well-known/*`、`/oauth/*`。应用不新增监听、不管理证书、不猜域名；公网 HTTPS 与路径放行在反代或隧道上完成。见 ADR-0010。
+- OAuth 2.1 授权码 + PKCE S256，`resource` 绑定 `<基址>/mcp`；客户端三条路：CIMD（`client_id` 是 https URL，抓取带 SSRF 防护与 1 小时缓存）、DCR（`POST /oauth/register`）、`settings.json` 预注册。access token 1 小时，refresh 30 天轮换，按客户端撤销；同一客户端重新同意会替换旧的 scope 与令牌，旧令牌立即失效；关闭开关或修改基址清空全部令牌。令牌只以 sha256 存 `data/mcp_auth.json`（0600、原子写），授权码只在进程内。
+- 暴露知识库全部 15 个工具并按授予 scope 过滤：`knowledge:read` 7 个，`knowledge:write` 加 6 个写工具，`knowledge:danger` 加 2 个删除工具并带 `destructiveHint`；同意页默认勾读 + 写，危险档默认不勾。外部客户端拿不到知识库以外的能力。
+- 网关只接受 `Authorization: Bearer`（不接受 cookie），Origin 白名单为 ChatGPT 官方域名；每 token 60 次/分钟、`/oauth/token` 每客户端 20 次/分钟、`/oauth/register` 每 IP 10 次/分钟；写/删除调用有 120 秒幂等缓存（审计标 `replayed`），文本结果超过 512 KiB 截断，图片维持 5 MB 上限。审计写 `mcp.audit` logger，记录 token 哈希前缀与写/删除的 path / new_path / paths / target_dir，不记 token 明文与笔记正文。
 
 ### 业务页面与前端
 
@@ -49,9 +56,9 @@
 
 ### 部署与清理
 
-- 生产：宿主机 systemd 用户服务 + venv + SQLite，单进程 8888；FastAPI 直接托管 `apps/web/dist`。见 ADR-0006。
+- 生产：宿主机 systemd 用户服务 + venv + SQLite，单进程 8888；FastAPI 直接托管 `apps/web/dist`。见 ADR-0006。对外 MCP 接入点的公网 HTTPS、证书与路径放行在反代/隧道上完成，反代需转发 `/mcp`、`/.well-known/*`、`/oauth/*`；同意页要在同源浏览器里登录平台，因此该来源还需能访问 SPA 与 `/api/auth/*`。
 - 清理：Claude Code 按其 `cleanupPeriodDays` 清理 transcript；平台把 `runtime.session_retention_days`（默认 0 表示不清理，写成 36500；用户可在设置页改为 1–3650 天）同步到运行时 `claude/settings.json`，不跑扫描或删除任务。该值同时是 Claude Code 的全局清理窗口，正数保留期也作用于归档会话（清理不看归档 tag）。手动删除会话走 SDK `delete_session` 并尽力清理产物（截图、投递、渠道绑定）；渠道绑定指向已删除会话时，下一条入站自动新建会话并清掉旧投递行；`claude/` 下 auto memory 保留。
-- 运行时目录 `~/.super-personal-platform/`：`claude/`（含 `skills/`、`plugins/`、`settings.json`、`CLAUDE.md`）、`workspaces/<agent>/`（含 Agent 记忆 `CLAUDE.md`）、`knowledge/`、`tmp/`、`data/{settings.json, app.db, market.db, knowledge_sync_state.json, knowledge_deck.json, trade-journal.jsonl, allocation.json, allocation-ledger.jsonl, browser_state.json, backtests/}`、`.env`。
+- 运行时目录 `~/.super-personal-platform/`：`claude/`（含 `skills/`、`plugins/`、`settings.json`、`CLAUDE.md`）、`workspaces/<agent>/`（含 Agent 记忆 `CLAUDE.md`）、`knowledge/`、`tmp/`、`data/{settings.json, app.db, market.db, knowledge_sync_state.json, knowledge_deck.json, mcp_auth.json, trade-journal.jsonl, allocation.json, allocation-ledger.jsonl, browser_state.json, backtests/}`、`.env`。
 
 ## 运行约定
 

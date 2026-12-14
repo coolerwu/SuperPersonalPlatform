@@ -9,6 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Route
 
 from app import APP_VERSION
 from app.auth import router as auth_router
@@ -26,8 +27,10 @@ from app.routers.chan import router as chan_router
 from app.routers.cron import router as cron_router
 from app.routers.knowledge import router as knowledge_router
 from app.routers.maps import router as maps_router
+from app.routers.mcp_endpoint import router as mcp_endpoint_router
 from app.routers.memories import router as memories_router
 from app.routers.market import router as market_router
+from app.routers.oauth import router as oauth_router
 from app.routers.plugins import router as plugins_router
 from app.routers.providers import router as providers_router
 from app.routers.sessions import router as sessions_router
@@ -39,6 +42,7 @@ from app.services.claude_settings import client_ttl_exceeds_retention, sync_clea
 from app.services.cron_service import CronRuntime
 from app.services.knowledge_sync import KnowledgeSyncRuntime
 from app.services.market_data import market_service
+from app.services.mcp_gateway import GatewayASGI, McpGateway
 from app.services.backtest_worker import BacktestWorker, set_active_worker
 from app.services.session_tasks import SessionTaskService
 from app.services.skills import seed_default_skills
@@ -68,6 +72,11 @@ def create_app(*, start_worker: bool = True) -> FastAPI:
             store = get_settings_store()
             await store.ensure_seeded()
             app.state.settings_store = store
+            from app.services.mcp_state import get_mcp_state
+
+            mcp_state = get_mcp_state()
+            await mcp_state.ensure()
+            app.state.mcp_state = mcp_state
             from app.services import sandbox_status
 
             # Warm the CLI version cache off the event loop and fail loudly:
@@ -111,6 +120,11 @@ def create_app(*, start_worker: bool = True) -> FastAPI:
             app.state.weixin = weixin
             knowledge = KnowledgeSyncRuntime()
             app.state.knowledge = knowledge
+            gateway = getattr(app.state, "mcp_gateway", None)
+            if gateway is not None:
+                await gateway.start(
+                    store, app.state.mcp_state, settings.knowledge_dir, knowledge
+                )
             if start_worker:
                 from app.services.claude_runner import ClaudeTurnRunner
                 from app.services.recovery import recover_running_sessions
@@ -160,6 +174,12 @@ def create_app(*, start_worker: bool = True) -> FastAPI:
                 await knowledge.start()
             yield
         finally:
+            gateway = getattr(app.state, "mcp_gateway", None)
+            if gateway is not None:
+                try:
+                    await gateway.stop()
+                except Exception:
+                    logger.exception("mcp gateway shutdown failed")
             # A startup failure must still tear down whatever did start. Each
             # stop is isolated so one failure cannot strand the others, and the
             # market client is always released.
@@ -262,6 +282,12 @@ def create_app(*, start_worker: bool = True) -> FastAPI:
     app.include_router(chan_router)
     app.include_router(trade_journal_router)
     app.include_router(allocation_router)
+    app.include_router(mcp_endpoint_router)
+    app.include_router(oauth_router)
+
+    gateway_service = McpGateway()
+    app.state.mcp_gateway = gateway_service
+    app.router.routes.append(Route("/mcp", endpoint=GatewayASGI(gateway_service)))
 
     @app.get("/api/health")
     async def health() -> dict[str, bool]:
