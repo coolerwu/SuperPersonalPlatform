@@ -43,7 +43,11 @@ RETRY_DELAY_SECONDS = 2.0
 BACKOFF_DELAY_SECONDS = 30.0
 CHUNK_DELAY_SECONDS = 0.3
 MAX_ERROR_TEXT = 500
-CONTENT_DEDUP_SECONDS = 300.0
+# Suppress iLink replays of the same text that arrive while the first copy is
+# still inside the batch window and its next long poll. Replays with the same
+# message id are covered by ``channel_inbounds``; this window must not extend
+# across turns, or a user repeating a short question would go unanswered.
+CONTENT_DEDUP_SECONDS = 15.0
 LAST_SEEN_INTERVAL_SECONDS = 60.0
 MAX_FLUSH_RETRIES = 5
 DELIVERY_SHUTDOWN_TIMEOUT_SECONDS = 10.0
@@ -138,7 +142,7 @@ class WeixinRuntime:
         self._login_sessions: dict[str, dict[str, str]] = {}
         self._delivering: set[int] = set()
         self._delivery_tasks: set[asyncio.Task[Any]] = set()
-        self._recent_text: dict[str, float] = {}
+        self._recent_text: dict[tuple[str, str, str], float] = {}
         self._last_touch: dict[str, float] = {}
         self._pending: dict[tuple[str, str], PendingBatch] = {}
         self._pending_tasks: dict[tuple[str, str], asyncio.Task[Any]] = {}
@@ -683,7 +687,7 @@ class WeixinRuntime:
             except Exception:
                 logger.exception("failed to close weixin poll client channel=%s", channel_id)
 
-    def _text_seen(self, key: str) -> bool:
+    def _text_seen(self, key: tuple[str, str, str]) -> bool:
         now = time.monotonic()
         if len(self._recent_text) > 512:
             self._recent_text = {
@@ -694,8 +698,14 @@ class WeixinRuntime:
         previous = self._recent_text.get(key)
         return previous is not None and now - previous < CONTENT_DEDUP_SECONDS
 
-    def _remember_text(self, key: str) -> None:
+    def _remember_text(self, key: tuple[str, str, str]) -> None:
         self._recent_text[key] = time.monotonic()
+
+    def _forget_texts(self, channel_id: str, sender_id: str) -> None:
+        """A new session (/new, /clear) may repeat the previous question."""
+        scope = (channel_id, sender_id)
+        for key in [item for item in self._recent_text if item[:2] == scope]:
+            self._recent_text.pop(key, None)
 
     async def _handle_message(
         self,
@@ -720,21 +730,21 @@ class WeixinRuntime:
             return
 
         digest = hashlib.sha256((text or f"media:{sender_id}").encode("utf-8")).hexdigest()[:16]
-        dedup_key = f"{credentials.channel_id}:{sender_id}:{digest}"
-        if not is_command and text and self._text_seen(dedup_key):
-            logger.debug(
-                "weixin content dedup channel=%s sender=%s",
-                credentials.channel_id,
-                sender_id[:8],
-            )
-            return
-
         message_id = str(message.get("message_id") or "").strip()
         if not message_id:
             # iLink normally supplies message_id; the fallback must include a
             # time bucket so identical text is not suppressed forever.
             bucket = message.get("create_time") or message.get("timestamp") or int(time.time() // 60)
             message_id = f"{sender_id}:{bucket}:{digest}"
+        dedup_key = (credentials.channel_id, sender_id, digest)
+        if not is_command and text and self._text_seen(dedup_key):
+            logger.warning(
+                "weixin content dedup channel=%s sender=%s message=%s",
+                credentials.channel_id,
+                sender_id[:8],
+                message_id,
+            )
+            return
         sender_name = str(
             message.get("from_user_name")
             or message.get("sender_name")
@@ -763,6 +773,9 @@ class WeixinRuntime:
                     return
                 # Start the new session with nothing buffered from before.
                 await self.flush_pending(key)
+                # The fresh session may legitimately repeat the previous
+                # question; its text must not look like an iLink replay.
+                self._forget_texts(credentials.channel_id, sender_id)
             elif command == "/stop":
                 # Wait so an already-submitted batch has a session to
                 # interrupt; then discard any follow-up that has not run yet.

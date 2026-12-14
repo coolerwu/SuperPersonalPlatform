@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -378,6 +379,123 @@ async def test_new_command_flushes_pending_and_sends_reply_without_a_turn(monkey
     finally:
         await runtime.stop()
         await _cleanup_inbound(channel.id, ["cmd-buffer", "cmd-new"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["/new", "/clear"])
+async def test_new_session_commands_let_the_contact_repeat_the_same_text(command):
+    channel = _channel()
+    store = FakeStore([channel])
+    registry = FakeRegistry()
+    client = FakeClient()
+    runtime = _runtime(store, registry, client=client)
+    credentials = _credentials(channel)
+    key = (channel.id, "wx-1")
+    command_id = f"rep-{command.strip('/')}"
+    try:
+        await runtime._handle_message(
+            credentials, _text_message("rep-1", "看看知识库")
+        )
+        await runtime.flush_pending(key)
+        assert len(registry.turns) == 1
+
+        await runtime._handle_message(
+            credentials, _text_message(command_id, command), client
+        )
+
+        # Repeating the old question in the fresh session must start a turn.
+        await runtime._handle_message(
+            credentials, _text_message("rep-2", "看看知识库")
+        )
+        await runtime.flush_pending(key)
+
+        assert [turn.prompt for turn in registry.turns] == [
+            "看看知识库",
+            "看看知识库",
+        ]
+        assert registry.turns[1].session_id != registry.turns[0].session_id
+        assert (
+            store.settings.channel_conversations[
+                f"{channel.id}:wx-1"
+            ].session_id
+            == registry.turns[1].session_id
+        )
+    finally:
+        await runtime.stop()
+        await _cleanup_inbound(channel.id, ["rep-1", command_id, "rep-2"])
+        await _cleanup_channel_deliveries(channel.id)
+
+
+@pytest.mark.asyncio
+async def test_identical_text_inside_the_dedup_window_is_one_turn():
+    channel = _channel()
+    store = FakeStore([channel])
+    registry = FakeRegistry()
+    client = FakeClient()
+    runtime = _runtime(store, registry, client=client)
+    credentials = _credentials(channel)
+    try:
+        await runtime._handle_message(credentials, _text_message("dup-1", "在吗"))
+        await runtime._handle_message(credentials, _text_message("dup-2", "在吗"))
+        await runtime.flush_pending((channel.id, "wx-1"))
+
+        assert [turn.prompt for turn in registry.turns] == ["在吗"]
+    finally:
+        await runtime.stop()
+        await _cleanup_inbound(channel.id, ["dup-1", "dup-2"])
+        await _cleanup_channel_deliveries(channel.id)
+
+
+@pytest.mark.asyncio
+async def test_identical_text_after_the_dedup_window_is_processed(monkeypatch):
+    channel = _channel()
+    store = FakeStore([channel])
+    registry = FakeRegistry()
+    client = FakeClient()
+    runtime = _runtime(store, registry, client=client)
+    credentials = _credentials(channel)
+    key = (channel.id, "wx-1")
+    try:
+        await runtime._handle_message(credentials, _text_message("win-1", "在吗"))
+        await runtime.flush_pending(key)
+
+        monkeypatch.setattr(weixin_runtime_module, "CONTENT_DEDUP_SECONDS", 0.0)
+
+        await runtime._handle_message(credentials, _text_message("win-2", "在吗"))
+        await runtime.flush_pending(key)
+
+        assert [turn.prompt for turn in registry.turns] == ["在吗", "在吗"]
+    finally:
+        await runtime.stop()
+        await _cleanup_inbound(channel.id, ["win-1", "win-2"])
+        await _cleanup_channel_deliveries(channel.id)
+
+
+@pytest.mark.asyncio
+async def test_content_dedup_warns_with_the_message_id(caplog):
+    channel = _channel()
+    store = FakeStore([channel])
+    registry = FakeRegistry()
+    client = FakeClient()
+    runtime = _runtime(store, registry, client=client)
+    credentials = _credentials(channel)
+    try:
+        await runtime._handle_message(credentials, _text_message("warn-1", "在吗"))
+        with caplog.at_level(
+            logging.WARNING, logger="app.services.weixin_runtime"
+        ):
+            await runtime._handle_message(
+                credentials, _text_message("warn-2", "在吗")
+            )
+
+        expected = f"weixin content dedup channel={channel.id} sender=wx-1"
+        assert any(
+            expected in record.getMessage() and "warn-2" in record.getMessage()
+            for record in caplog.records
+        )
+    finally:
+        await runtime.stop()
+        await _cleanup_inbound(channel.id, ["warn-1", "warn-2"])
 
 
 @pytest.mark.asyncio

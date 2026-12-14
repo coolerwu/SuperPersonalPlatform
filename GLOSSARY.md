@@ -54,3 +54,9 @@
 **沙箱（sandbox）** — 所有 Agent 的 Bash 命令在操作系统层被限制可读写路径与网络（macOS seatbelt，Linux bubblewrap + socat）；知识库目录、`.env` 与 `settings.json` 对所有 Agent 禁读禁写。文件工具不受它约束，由 PreToolUse hook 拒绝同一组路径。沙箱起不来时 Bash 失败，不退回无沙箱。
 **超级 Agent** — `access="full"`，`bypassPermissions`，不挂工作区 hook；仍挂知识库与凭据禁区 hook，Bash 进沙箱。
 **受限 Agent** — `access="workspace"`，`dontAsk` + 工具白名单 + 工作区 hook。Bash 进沙箱，知识库与凭据路径禁读禁写；Bash 读取禁区之外的路径仍不受限，Task 与插件工具仍可越界，属于已知限制。
+
+## 对外接入
+
+**MCP 接入点（MCP endpoint）** — 平台对外的 MCP 端点，供平台之外的 MCP 客户端连接；与 Agent 使用的进程内 MCP server 不同，它不是 Agent 的工具来源。它暴露知识库工具，具体范围由该客户端获授的 scope 决定。
+**MCP 客户端（MCP client）** — 通过 MCP 接入点访问平台的程序，例如 ChatGPT 的自定义连接器。不是渠道：渠道是微信的入站/出站通道，MCP 客户端只发起工具调用，不接收推送。
+**授予 scope（granted scope）** — 一个 MCP 客户端在同意页得到的权限范围，分读、写、删除三档，决定该客户端能使用哪些知识库工具。
