@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 
-import { api } from "./api";
+import { api, ApiError, setUnauthorizedHandler } from "./api";
 import type {
   Agent,
   AgentSavePayload,
@@ -285,6 +285,7 @@ function frozenReplyPersisted(
 export default function App() {
   const [initialRoute] = useState(() => parsePath(window.location.pathname));
   const [auth, setAuth] = useState<boolean | null>(null);
+  const [loginNotice, setLoginNotice] = useState("");
   const [agents, setAgents] = useState<Agent[]>([]);
   const [providers, setProviders] = useState<Provider[]>([]);
   const [skills, setSkills] = useState<SkillInfo[]>([]);
@@ -373,6 +374,11 @@ export default function App() {
   const commandPendingRef = useRef(false);
   // A /chat/<id> deep link is applied once the agent's sessions load.
   const restoreSessionRef = useRef(initialRoute?.sessionId ?? "");
+  // Mirrors `auth` for the 401 hook, which fires outside React's render.
+  const authedRef = useRef(false);
+  // Set when an expiry bounce remembers the session, so the address-bar sync
+  // waits for the post-login session list to land on it.
+  const loginRestoreRef = useRef(false);
   const lastEventIndexRef = useRef<Record<string, number>>({});
   const reconnectAttemptsRef = useRef<Record<string, number>>({});
   const tasksBySessionRef = useRef<Record<string, Record<string, LiveTask>>>({});
@@ -1312,6 +1318,13 @@ export default function App() {
     delete sessionEventRetryRef.current[forSession];
   }
 
+  function closeAllSessionEvents() {
+    for (const id of Object.keys(sessionEventsRef.current)) {
+      closeSessionEvents(id);
+    }
+    sessionEventRetryRef.current = {};
+  }
+
   function openSessionEvents(forSession: string) {
     if (sessionEventsRef.current[forSession]) return;
     const source = new EventSource(api.sessionEventsUrl(forSession));
@@ -1338,7 +1351,7 @@ export default function App() {
       sessionEventRetryRef.current[forSession] = attempt;
       const delay = Math.min(1000 * 2 ** Math.min(attempt, 4), 15000);
       window.setTimeout(() => {
-        if (sessionIdRef.current === forSession) {
+        if (authedRef.current && sessionIdRef.current === forSession) {
           openSessionEvents(forSession);
         }
       }, delay);
@@ -1581,7 +1594,10 @@ export default function App() {
         markSessionLoaded(forSession);
       }
     } catch (exc) {
-      if (transcriptRequestRef.current[forSession] === requestId && attempt === 0) {
+      if (exc instanceof ApiError && exc.status === 401) {
+        // Session expired: the login screen is about to replace this lane, so
+        // neither retry the request nor surface a load error.
+      } else if (transcriptRequestRef.current[forSession] === requestId && attempt === 0) {
         // One quick automatic retry; a persistent failure exposes a manual
         // reload action instead of leaving the composer locked forever.
         const timer = window.setTimeout(() => {
@@ -1833,6 +1849,9 @@ export default function App() {
   // every change.
   useEffect(() => {
     if (!auth || !agentId) return;
+    // After an expiry bounce the remembered session decides the address bar;
+    // don't strip it before the post-login session list lands on it.
+    if (loginRestoreRef.current && !sessionId) return;
     const path = pathForView(view, sessionId, agentId);
     if (window.location.pathname !== path) {
       window.history.replaceState(null, "", path);
@@ -1932,11 +1951,16 @@ export default function App() {
   }
 
   useEffect(() => {
+    setUnauthorizedHandler(handleUnauthorized);
     void bootstrap().catch((exc) => {
+      authedRef.current = false;
       setError(describeApiError(exc));
       setAuth(false);
     });
-    return () => closeAllStreams();
+    return () => {
+      setUnauthorizedHandler(null);
+      closeAllStreams();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1962,7 +1986,10 @@ export default function App() {
       return;
     }
     setClaudeCommands([]);
-    void loadSessions(agentId).catch((exc) => setAgentError(describeApiError(exc), agentId));
+    void loadSessions(agentId).catch((exc) => {
+      loginRestoreRef.current = false;
+      setAgentError(describeApiError(exc), agentId);
+    });
     refreshClaudeCommands(agentId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auth, agentId]);
@@ -1996,12 +2023,30 @@ export default function App() {
   async function bootstrap() {
     const me = await api.me();
     if (!me.authenticated) {
+      authedRef.current = false;
+      loginRestoreRef.current = false;
       setAuth(false);
       return;
     }
+    authedRef.current = true;
+    setLoginNotice("");
     setAuth(true);
     await loadWorkspace();
     await loadSkills().catch(() => undefined);
+  }
+
+  function handleUnauthorized() {
+    if (!authedRef.current) return;
+    authedRef.current = false;
+    // Remember the session so the post-login bootstrap lands back on it.
+    if (sessionIdRef.current) {
+      restoreSessionRef.current = sessionIdRef.current;
+      loginRestoreRef.current = true;
+    }
+    closeAllStreams();
+    closeAllSessionEvents();
+    setLoginNotice("登录已过期，请重新登录");
+    setAuth(false);
   }
 
   async function loadSkills() {
@@ -2049,6 +2094,7 @@ export default function App() {
     const requestId = ++sessionsRequestRef.current;
     const list = await api.listSessions(forAgent);
     if (requestId !== sessionsRequestRef.current || forAgent !== agentIdRef.current) return;
+    loginRestoreRef.current = false;
     registerSessionOwner(list, forAgent);
     applySessions(mergeLiveSession(list));
     if (list.length === 0) {
@@ -2333,6 +2379,12 @@ export default function App() {
       }
       if (wasNew && sessionIdRef.current === targetSessionId) {
         // Roll back only if this new session is still the one on screen.
+        if (restoreSessionRef.current === targetSessionId) {
+          // The server never created this session; don't send the post-login
+          // restore chasing an optimistic id.
+          restoreSessionRef.current = "";
+          loginRestoreRef.current = false;
+        }
         sessionIdRef.current = "";
         setSessionId("");
         delete sessionAgentRef.current[targetSessionId];
@@ -2646,11 +2698,12 @@ export default function App() {
   }
 
   async function logout() {
+    authedRef.current = false;
+    loginRestoreRef.current = false;
+    setLoginNotice("");
+    restoreSessionRef.current = "";
     closeAllStreams();
-    for (const id of Object.keys(sessionEventsRef.current)) {
-      closeSessionEvents(id);
-    }
-    sessionEventRetryRef.current = {};
+    closeAllSessionEvents();
     tasksBySessionRef.current = {};
     setTasksBySession({});
     await api.logout().catch(() => undefined);
@@ -2693,7 +2746,7 @@ export default function App() {
   }
 
   if (!auth) {
-    return <Login onLogin={() => void bootstrap()} />;
+    return <Login onLogin={() => void bootstrap()} notice={loginNotice} />;
   }
 
   return (

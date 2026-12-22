@@ -66,6 +66,16 @@ export class ApiError extends Error {
   }
 }
 
+let unauthorizedHandler: (() => void) | null = null;
+
+/**
+ * Every API call that answers 401 (except the login attempt itself) reports
+ * here, so the app can bounce straight back to the login screen.
+ */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
 async function responseError(response: Response): Promise<ApiError> {
   let detail: unknown = response.statusText;
   const body = await response.text();
@@ -79,6 +89,13 @@ async function responseError(response: Response): Promise<ApiError> {
   return new ApiError(response.status, detail);
 }
 
+async function rejectResponse(response: Response, notifyOn401 = true): Promise<never> {
+  if (notifyOn401 && response.status === 401) {
+    unauthorizedHandler?.();
+  }
+  throw await responseError(response);
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
     credentials: "include",
@@ -89,7 +106,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     },
   });
   if (!response.ok) {
-    throw await responseError(response);
+    // A wrong token on the login form is also a 401; it must stay on the form.
+    return rejectResponse(response, path !== "/api/auth/login");
   }
   if (response.status === 204) {
     return undefined as T;
@@ -201,6 +219,7 @@ export const api = {
         if (request.status >= 200 && request.status < 300) {
           resolve(detail as Attachment);
         } else {
+          if (request.status === 401) unauthorizedHandler?.();
           reject(new ApiError(request.status, detail));
         }
       };
@@ -449,7 +468,7 @@ export const api = {
       credentials: "include",
       body: form,
     }).then(async (response) => {
-      if (!response.ok) throw await responseError(response);
+      if (!response.ok) await rejectResponse(response);
       return (await response.json()) as TranscribeResult;
     });
   },

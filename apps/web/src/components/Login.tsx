@@ -13,7 +13,7 @@ export function safeNextPath(search: string): string {
   return raw;
 }
 
-export function Login({ onLogin }: { onLogin: () => void }) {
+export function Login({ onLogin, notice }: { onLogin: () => void; notice?: string }) {
   const [token, setToken] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -44,6 +44,7 @@ export function Login({ onLogin }: { onLogin: () => void }) {
         <div className="login-mark">ACC</div>
         <h1>Agent Command Center</h1>
         <p>输入访问 token 进入工作台。</p>
+        {notice && <p className="login-notice">{notice}</p>}
         <input
           autoFocus
           type="password"

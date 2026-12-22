@@ -311,6 +311,15 @@ textarea {
   margin: 0 0 18px;
 }
 
+.login-card .login-notice {
+  margin: -6px 0 16px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 13px;
+}
+
 .login-card .primary {
   width: 100%;
   margin-top: 14px;
