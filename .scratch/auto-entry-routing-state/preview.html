@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>自动入口判断态预览</title>
+    <link rel="stylesheet" href="/apps/web/src/styles.css" />
+    <style>
+      html, body { height: 100%; margin: 0; }
+      body { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif; }
+      .preview-split { display: flex; flex-direction: column; height: 100%; }
+      .preview-split .app-shell { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+      .preview-split .app-shell + .app-shell { border-top: 1px dashed rgba(0, 0, 0, 0.15); }
+      .preview-label {
+        position: fixed; top: 8px; left: 12px; z-index: 10;
+        font-size: 11px; color: #667080; background: rgba(255, 255, 255, 0.8);
+        padding: 2px 8px; border-radius: 999px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="preview-split">
+      <!-- 上：判断中（新的输入框内状态） -->
+      <div class="app-shell pearl">
+        <section class="chat-panel auto-entry-panel">
+          <div class="message-scroll">
+            <div class="message-flow">
+              <div class="auto-entry-hero">
+                <span class="auto-entry-kicker">✦ 自动入口</span>
+                <h1>问我就行</h1>
+                <p>在自动入口问一句，自动归到相关的自动会话或新开一条。发送后跳进那个会话，之后就在里面接着问，不再经过路由。</p>
+              </div>
+            </div>
+          </div>
+          <div class="composer">
+            <div class="composer-card routing">
+              <div class="composer-routing-status" role="status">
+                <span class="composer-routing-glyph" aria-hidden="true">✦</span>
+                <span>正在判断去向…</span>
+              </div>
+              <textarea readonly rows="1">我的锻炼有点停止了</textarea>
+              <div class="composer-actions">
+                <button class="composer-send-button stop" type="button" aria-label="取消判断" title="取消判断 · 消息留在输入框">
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+                    <rect x="6" y="6" width="12" height="12" rx="2" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+      <!-- 下：判断前（对照） -->
+      <div class="app-shell pearl">
+        <div class="preview-label">↓ 判断前对照</div>
+        <section class="chat-panel auto-entry-panel">
+          <div class="message-scroll">
+            <div class="message-flow"></div>
+          </div>
+          <div class="composer">
+            <div class="composer-card expanded">
+              <div class="composer-tools">
+                <button type="button" class="composer-plus" aria-label="添加附件">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                </button>
+                <button type="button" class="composer-voice" aria-label="语音输入">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0" /><path d="M12 18v3" />
+                  </svg>
+                </button>
+              </div>
+              <textarea rows="1" placeholder="直接问，自动归到相关会话或新开一条…">我的锻炼有点停止了</textarea>
+              <div class="composer-actions">
+                <button class="composer-send-button" type="button" aria-label="发送" title="发送">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M22 2 11 13" /><path d="M22 2 15 22l-4-9-9-4Z" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </body>
+</html>
