@@ -66,6 +66,27 @@ function makeProps(sessions: SessionSummary[]) {
   };
 }
 
+describe("Sidebar capability menu", () => {
+  it("keeps the capability menu collapsed by default and toggles on click", () => {
+    render(<Sidebar {...makeProps([])} />);
+    const head = screen.getByRole("button", { name: "Agent 能力" });
+    expect(head.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText("技能")).toBeNull();
+
+    fireEvent.click(head);
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("技能")).toBeTruthy();
+    expect(screen.getByText("记忆")).toBeTruthy();
+  });
+
+  it("expands the capability menu on an active capability page", () => {
+    render(<Sidebar {...makeProps([])} skillsActive />);
+    const head = screen.getByRole("button", { name: "Agent 能力" });
+    expect(head.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByText("技能")).toBeTruthy();
+  });
+});
+
 describe("Sidebar session archive", () => {
   it("keeps archived sessions behind a collapsed group", () => {
     render(

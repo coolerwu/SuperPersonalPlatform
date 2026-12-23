@@ -251,7 +251,7 @@ export function Sidebar(props: SidebarProps) {
   const [openMenus, setOpenMenus] = useState<ReadonlySet<MenuSection>>(
     () => new Set<MenuSection>(["trade", "config"]),
   );
-  const [capabilitiesOpen, setCapabilitiesOpen] = useState(true);
+  const [capabilitiesOpen, setCapabilitiesOpen] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
   const activeSessions = props.sessions.filter((session) => !session.archived);
   const archivedSessions = props.sessions.filter((session) => session.archived);
