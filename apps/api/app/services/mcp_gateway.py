@@ -107,6 +107,7 @@ class McpGateway:
         server = Server(
             name="knowledge",
             version="1.0",
+            instructions=knowledge_mcp.KNOWLEDGE_INSTRUCTIONS,
             on_list_tools=self._list_tools,
             on_call_tool=self._call_tool,
         )

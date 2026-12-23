@@ -3,7 +3,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 from app.config import settings as app_settings
-from app.services import mcp_oauth
+from app.services import knowledge_mcp, mcp_oauth
 from app.tests.mcp_gateway_support import (
     CLIENT_ID,
     DANGER_TOOLS,
@@ -49,6 +49,7 @@ def test_sdk_client_scope_matrix(client):
         _sdk_session, client.app, read_token, []
     )
     assert initialized.protocol_version in SUPPORTED_VERSIONS
+    assert initialized.instructions == knowledge_mcp.KNOWLEDGE_INSTRUCTIONS
     assert {tool.name for tool in listing.tools} == READ_TOOLS
     assert results == []
 

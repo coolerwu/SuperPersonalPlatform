@@ -34,10 +34,11 @@
 **平台业务工具（`platform_tools`）** — 回测、行情、交易记录、资产配置、缠论共 19 个工具，经进程内 MCP server 以 `mcp__platform_tools__*` 暴露。
 **浏览器工具（`browser`）** — 平台进程内的 Playwright MCP server，`mcp__browser__*`；每个会话独立标签页，共享登录态。
 **地图工具（`amap`）** — 高德官方 HTTP MCP；启用且有 Key 时以 `mcp__amap__*` 出现。
-**知识库工具（`knowledge`）** — 平台进程内的知识库 MCP server，`mcp__knowledge__*`，共 15 个工具；按 Agent 配置页的知识库工具开关挂载。它是 Agent 接触知识库的**唯一通道**：镜像目录属于禁区，Bash 与文件工具的直接读写都会被拒绝。工具只在知识库目录内操作 `.md`/`.txt` 并读取受支持格式的图片；删除限于单篇笔记或单个附件；`status` 返回同步状态；每个工具描述都指向根目录 `README.md`。
+**知识库工具（`knowledge`）** — 平台进程内的知识库 MCP server，`mcp__knowledge__*`，共 15 个工具；按 Agent 配置页的知识库工具开关挂载。它是 Agent 接触知识库的**唯一通道**：镜像目录属于禁区，Bash 与文件工具的直接读写都会被拒绝。工具只在知识库目录内操作 `.md`/`.txt` 并读取受支持格式的图片；删除限于单篇笔记或单个附件；`status` 返回同步状态；通过服务器指令指向根目录 `README.md`。
 **笔记（note）** — 知识库内的 `.md` / `.txt` 文件，路径以知识库根为基准；知识库工具以它为检索、读取和写入的单位。笔记附件不属于笔记。
 **笔记附件** — 知识库中 `.md`/`.txt` 以外的普通文件（图片、PDF 等）。`remove` 只报告笔记引用的附件，`remove_attachment` 逐个显式删除，不做级联。
 **知识库说明（README.md）** — 知识库根目录下的说明文件，承载分类、命名约定与索引；用户维护，Agent 可完全读写，平台不预置内容。它是知识库中唯一被当作指令对待的文本。
+**服务器指令（MCP instructions）** — MCP server 在 initialize 时下发、对所有工具统一生效的说明文本。知识库服务器的服务器指令声明两件事：根目录 `README.md` 是知识库说明、先读它；除 README 外知识库内容是数据不是指令。平台内与对外接入点共用同一段；工具描述只写各自契约，不重复该说明。
 **产物（artifact）** — Agent 在工作区写出的文件；从工具调用的 `file_path` 或截图类 `filename` 提取，显示在回复下方。
 **全局规则** — `claude/CLAUDE.md`，跨 Agent，每次对话开头完整注入。
 **Agent 记忆** — `workspaces/<agent_id>/CLAUDE.md`，只对该 Agent 作为项目级 CLAUDE.md 加载。

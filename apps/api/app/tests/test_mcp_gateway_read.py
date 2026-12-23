@@ -1,7 +1,7 @@
 import logging
 
 from app.config import settings as app_settings
-from app.services import mcp_gateway
+from app.services import knowledge_mcp, mcp_gateway
 from app.tests.mcp_gateway_support import (
     READ_TOOLS,
     access_token,
@@ -18,13 +18,15 @@ def test_read_token_lists_only_read_tools(client):
     token = access_token(client)
     init = initialize(client, token)
     assert init.status_code == 200
-    assert init.json()["result"]["protocolVersion"] == "2025-06-18"
+    result = init.json()["result"]
+    assert result["protocolVersion"] == "2025-06-18"
+    assert result["instructions"] == knowledge_mcp.KNOWLEDGE_INSTRUCTIONS
 
     tools = list_tools(client, token)
     assert set(tools) == READ_TOOLS
     assert tools["read"]["annotations"]["readOnlyHint"] is True
     assert tools["random"]["annotations"]["readOnlyHint"] is False
-    assert "README" in tools["read"]["description"]
+    assert "README" not in tools["read"]["description"]
     disable(client)
 
 

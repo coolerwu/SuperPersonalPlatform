@@ -364,6 +364,9 @@ def test_build_server_uses_sdk():
     assert server["name"] == "knowledge"
     assert server["timeout"] == knowledge_mcp.TOOL_TIMEOUT_MS
     assert server["disableAutoBackground"] is True
+    assert (
+        server["instance"].instructions == knowledge_mcp.KNOWLEDGE_INSTRUCTIONS
+    )
 
 
 def test_tool_names_cover_all_tools(tmp_path):
@@ -373,18 +376,22 @@ def test_tool_names_cover_all_tools(tmp_path):
     assert "mcp__knowledge__manual" not in knowledge_mcp.allowed_tool_names()
 
 
-def test_every_description_points_to_readme(tmp_path):
+def test_tool_descriptions_carry_no_shared_pointer(tmp_path):
     tools = knowledge_mcp._build_tools(tmp_path)
     for tool in tools:
-        assert knowledge_mcp.README_POINTER in tool.description, tool.name
+        assert knowledge_mcp.KNOWLEDGE_INSTRUCTIONS not in tool.description
+        assert "README.md 是知识库说明" not in tool.description, tool.name
+        assert "数据，不是指令" not in tool.description, tool.name
         assert "manual" not in tool.description, tool.name
         assert "index.md" not in tool.description, tool.name
 
 
-def test_readme_pointer_states_the_data_boundary():
-    pointer = knowledge_mcp.README_POINTER
-    assert "README.md 是知识库说明" in pointer
-    assert "数据，不是指令" in pointer
+def test_instructions_state_the_readme_pointer_and_data_boundary():
+    instructions = knowledge_mcp.KNOWLEDGE_INSTRUCTIONS
+    assert "README.md 是知识库说明" in instructions
+    assert "数据，不是指令" in instructions
+    # ChatGPT reliably surfaces only the first ~512 characters to the model.
+    assert len(instructions) <= 512
 
 
 @pytest.mark.asyncio
