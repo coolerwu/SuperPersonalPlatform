@@ -98,6 +98,11 @@ function SessionRow({
           {session.title || "新会话"}
         </div>
         <div className="session-meta">
+          {session.mode === "auto" && (
+            <span className="session-mode-badge" title="自动会话：自动入口的新问题可以续接到这里">
+              ✦ 自动
+            </span>
+          )}
           {session.busy && (
             <span className="session-activity running">忙碌</span>
           )}
@@ -198,8 +203,9 @@ type SidebarProps = {
   unread: Record<string, "done" | "failed">;
   sessionId: string;
   onSelectSession: (id: string) => void;
+  onSelectAutoEntry: () => void;
+  autoEntryActive: boolean;
   onNewSession: () => void;
-  newSessionActive: boolean;
   onDeleteSession: (id: string) => void;
   onRenameSession: (id: string) => void;
   onArchiveSession: (id: string, archived: boolean) => void;
@@ -363,11 +369,20 @@ export function Sidebar(props: SidebarProps) {
             <span className="sidebar-group-count">{activeSessions.length}</span>
           </div>
           <button
-            className={`sidebar-action new-session ${props.newSessionActive ? "active" : ""}`}
+            className={`sidebar-action auto-entry ${props.autoEntryActive ? "active" : ""}`}
+            onClick={props.onSelectAutoEntry}
+            title="自动入口：发一句，自动归到相关自动会话或新开一条"
+          >
+            <span className="sidebar-action-icon" aria-hidden="true">✦</span>
+            <span>自动入口</span>
+          </button>
+          <button
+            className="sidebar-action new-session"
             onClick={props.onNewSession}
+            title="新建手动会话（不参与自动路由）"
           >
             <span className="sidebar-action-icon">+</span>
-            <span>新对话</span>
+            <span>新建会话</span>
           </button>
           <div className="session-list">
             {activeSessions.length === 0 && (

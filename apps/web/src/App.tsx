@@ -341,6 +341,14 @@ export default function App() {
   const [earlierBySession, setEarlierBySession] = useState<
     Record<string, "loading" | "done">
   >({});
+  // Automatic entry (empty session id = auto entry) state.
+  const [autoEntryRouting, setAutoEntryRouting] = useState(false);
+  const [autoEntryError, setAutoEntryError] = useState("");
+  const [autoEntryPickerOpen, setAutoEntryPickerOpen] = useState(false);
+  const [viaBanner, setViaBanner] = useState<{
+    sessionId: string;
+    kind: "joined" | "created";
+  } | null>(null);
 
   const streamsRef = useRef<Map<string, EventSource>>(new Map());
   const retryTimersRef = useRef<Map<string, number>>(new Map());
@@ -386,6 +394,15 @@ export default function App() {
   const sessionEventsRef = useRef<Record<string, EventSource>>({});
   const sessionEventRetryRef = useRef<Record<string, number>>({});
   const streamGenerationRef = useRef(0);
+  const autoEntryRequestRef = useRef("");
+  const autoEntryRoutingRef = useRef(false);
+  const autoEntryAbortRef = useRef<AbortController | null>(null);
+  const autoEntryPickingRef = useRef(false);
+  const viaBannerTimerRef = useRef<number | null>(null);
+  // Auto sessions created here or switched to auto before their transcript is
+  // listed; keeps the sidebar badge and mode bar from briefly showing 手动.
+  const optimisticAutoRef = useRef<Set<string>>(new Set());
+  const [, setModeRevision] = useState(0);
   const cancelQueuedRef = useRef(cancelQueued);
   cancelQueuedRef.current = cancelQueued;
   const cancelQueuedMessage = useCallback((messageId: string) => {
@@ -917,6 +934,9 @@ export default function App() {
 
   /** Keep a freshly created session in the sidebar until its transcript lands. */
   function mergeLiveSession(list: SessionSummary[]): SessionSummary[] {
+    for (const id of Array.from(optimisticAutoRef.current)) {
+      if (list.some((item) => item.id === id)) optimisticAutoRef.current.delete(id);
+    }
     const current = sessionIdRef.current;
     if (!current) return list;
     if (list.some((item) => item.id === current)) return list;
@@ -930,6 +950,7 @@ export default function App() {
       channel_name: null,
       busy: true,
       archived: false,
+      mode: optimisticAutoRef.current.has(current) ? "auto" : "manual",
     };
     return [{ ...placeholder, busy: true }, ...list];
   }
@@ -993,6 +1014,283 @@ export default function App() {
   function setDraftFor(key: string, value: string) {
     draftsRef.current[key] = value;
     if (draftKeyRef.current === key) setDraft(value);
+  }
+
+  function composeAutoEntryContent(text: string, attachments: Attachment[]): string {
+    const attachmentBlock = attachments
+      .map(
+        (file) =>
+          `- ${file.name}（工作区路径：${file.path}，大小：${file.size} 字节）`,
+      )
+      .join("\n");
+    if (!attachments.length) return text;
+    return `附件已上传到工作区：\n${attachmentBlock}${text ? `\n\n${text}` : ""}`;
+  }
+
+  function setViaBannerFor(sessionId: string, kind: "joined" | "created" | null) {
+    if (viaBannerTimerRef.current !== null) {
+      window.clearTimeout(viaBannerTimerRef.current);
+      viaBannerTimerRef.current = null;
+    }
+    if (!kind) {
+      setViaBanner(null);
+      return;
+    }
+    setViaBanner({ sessionId, kind });
+    viaBannerTimerRef.current = window.setTimeout(() => {
+      viaBannerTimerRef.current = null;
+      setViaBanner(null);
+    }, 5000);
+  }
+
+  /** Show the routed session immediately and attach its streaming turn. */
+  function jumpToSession(
+    forAgent: string,
+    target: string,
+    turnId: string,
+    banner: "joined" | "created" | null,
+  ) {
+    if (forAgent !== agentIdRef.current) return;
+    sessionAgentRef.current[target] = forAgent;
+    setView("chat");
+    setSidebarOpen(false);
+    setFocus(null);
+    setCommandReply(null);
+    sessionIdRef.current = target;
+    setSessionId(target);
+    if (streamsRef.current.has(target)) {
+      // Another turn is still streaming in this lane; its turn_end will pick
+      // up the queued turn, matching the normal send path.
+      enqueueTurn(target, turnId);
+      const waiting = (pendingUsersRef.current[target] ?? []).filter(
+        (item) => item.queued,
+      ).length;
+      if (waiting > 0) {
+        updateLive(target, (current) => ({
+          ...current,
+          notice: queuedNotice(waiting),
+        }));
+      }
+    } else {
+      markPendingTurnActive(target, turnId);
+      openStream(target, turnId);
+    }
+    void refreshTranscript(target);
+    void refreshSessions();
+    setViaBannerFor(target, banner);
+  }
+
+  function optimisticUser(
+    target: string,
+    content: string,
+    turnId: string,
+    queued: boolean,
+  ) {
+    const optimisticId = `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    pushPendingUser(target, { id: optimisticId, content, turnId, queued });
+  }
+
+  async function sendFromAutoEntry(
+    target: SessionTarget | null,
+    attachments: Attachment[] = [],
+    textOverride?: string,
+  ): Promise<boolean> {
+    if (autoEntryRoutingRef.current) return false;
+    const resolved = resolveSend(
+      target,
+      { agentId: agentIdRef.current || agentId, sessionId: "" },
+      draftsRef.current,
+      textOverride,
+    );
+    const sendAgentId = resolved.agentId;
+    const sendKey = resolved.key;
+    const text = resolved.text;
+    if (!sendAgentId || (!text && attachments.length === 0)) return false;
+    if (sendAgentId !== (agentIdRef.current || agentId)) return false;
+    // The auto entry never interprets slash commands; `/...` is plain text.
+    const content = composeAutoEntryContent(text, attachments);
+    const requestId = newSessionId();
+    const controller = new AbortController();
+    autoEntryRequestRef.current = requestId;
+    autoEntryAbortRef.current = controller;
+    autoEntryRoutingRef.current = true;
+    setAutoEntryRouting(true);
+    setAutoEntryError("");
+    setAutoEntryPickerOpen(false);
+    setError("");
+    try {
+      const response = await api.sendAutoMessage(
+        {
+          agent_id: sendAgentId,
+          content,
+          request_id: requestId,
+          route_text: text,
+        },
+        controller.signal,
+      );
+      if (autoEntryRequestRef.current !== requestId) return false;
+      autoEntryRequestRef.current = "";
+      autoEntryAbortRef.current = null;
+      autoEntryRoutingRef.current = false;
+      setAutoEntryRouting(false);
+      setDraftFor(sendKey, "");
+      clearAttachmentsFor(sendKey);
+      clearQuoteFor(sendKey);
+      if (response.created) optimisticAutoRef.current.add(response.session_id);
+      clearLiveNotice(response.session_id);
+      optimisticUser(
+        response.session_id,
+        content,
+        response.turn_id,
+        streamsRef.current.has(response.session_id),
+      );
+      jumpToSession(
+        sendAgentId,
+        response.session_id,
+        response.turn_id,
+        response.created ? "created" : "joined",
+      );
+      return true;
+    } catch (exc) {
+      if (autoEntryRequestRef.current !== requestId) return false;
+      autoEntryRequestRef.current = "";
+      autoEntryAbortRef.current = null;
+      autoEntryRoutingRef.current = false;
+      setAutoEntryRouting(false);
+      if (exc instanceof DOMException && exc.name === "AbortError") return false;
+      // The server-side cancellation is the only 409 that means "cancelled";
+      // other conflicts (e.g. session being deleted) stay visible.
+      if (
+        exc instanceof ApiError &&
+        exc.status === 409 &&
+        exc.detail === "路由已取消"
+      ) {
+        return false;
+      }
+      setAutoEntryError(describeApiError(exc));
+      return false;
+    }
+  }
+
+  async function sendVoiceFromAutoEntry(
+    target: SessionTarget,
+    attachments: Attachment[],
+    text: string,
+  ): Promise<boolean> {
+    const key = sessionKey(target.agentId, target.sessionId);
+    const combined = mergeDraft(draftsRef.current[key] ?? "", text);
+    const sent = await sendFromAutoEntry(target, attachments, combined);
+    if (!sent && !autoEntryRoutingRef.current) {
+      setDraftFor(key, combined);
+    }
+    return sent;
+  }
+
+  function cancelAutoEntryRouting() {
+    const requestId = autoEntryRequestRef.current;
+    if (!requestId) return;
+    autoEntryRequestRef.current = "";
+    autoEntryAbortRef.current?.abort();
+    autoEntryAbortRef.current = null;
+    autoEntryRoutingRef.current = false;
+    setAutoEntryRouting(false);
+    setAutoEntryError("");
+    setAutoEntryPickerOpen(false);
+    void api.cancelAutoMessage(requestId).catch(() => undefined);
+    showAppTip("已取消：本次路由丢弃，消息还在输入框里");
+  }
+
+  function retryAutoEntryRoute() {
+    const forAgent = agentIdRef.current || agentId;
+    if (!forAgent || autoEntryRoutingRef.current) return;
+    void sendFromAutoEntry(
+      { agentId: forAgent, sessionId: "" },
+      attachmentsByKey[sessionKey(forAgent, "")] ?? [],
+    );
+  }
+
+  async function pickAutoEntryDestination(destination: string | null) {
+    if (autoEntryRoutingRef.current || autoEntryPickingRef.current) return;
+    const forAgent = agentIdRef.current || agentId;
+    if (!forAgent) return;
+    const key = sessionKey(forAgent, "");
+    const text = (draftsRef.current[key] ?? "").trim();
+    const files = attachmentsByKey[key] ?? [];
+    if (!text && files.length === 0) return;
+    const content = composeAutoEntryContent(text, files);
+    const markAuto = destination === null;
+    const targetSessionId = destination ?? newSessionId();
+    autoEntryPickingRef.current = true;
+    setAutoEntryError("");
+    setAutoEntryPickerOpen(false);
+    try {
+      const response = await api.sendMessage({
+        agent_id: forAgent,
+        session_id: targetSessionId,
+        content,
+        mark_auto: markAuto,
+      });
+      setDraftFor(key, "");
+      clearAttachmentsFor(key);
+      clearQuoteFor(key);
+      if (markAuto) optimisticAutoRef.current.add(response.session_id);
+      clearLiveNotice(response.session_id);
+      optimisticUser(
+        response.session_id,
+        content,
+        response.turn_id,
+        streamsRef.current.has(response.session_id),
+      );
+      jumpToSession(
+        forAgent,
+        response.session_id,
+        response.turn_id,
+        markAuto ? "created" : "joined",
+      );
+    } catch (exc) {
+      setAutoEntryError(describeApiError(exc));
+    } finally {
+      autoEntryPickingRef.current = false;
+    }
+  }
+
+  async function toggleSessionMode(id: string) {
+    const owner = sessionAgentRef.current[id] ?? agentIdRef.current ?? agentId;
+    const known = sessionsRef.current.find((item) => item.id === id);
+    const currentMode =
+      known?.mode ?? (optimisticAutoRef.current.has(id) ? "auto" : "manual");
+    const next = currentMode === "auto" ? "manual" : "auto";
+    try {
+      await api.setSessionMode(id, owner, next);
+      if (next === "auto") optimisticAutoRef.current.add(id);
+      else optimisticAutoRef.current.delete(id);
+      if (known) {
+        applySessions(
+          sessionsRef.current.map((item) =>
+            item.id === id ? { ...item, mode: next } : item,
+          ),
+        );
+      } else {
+        // A fresh manual session with no transcript yet is not in the sidebar
+        // list; remember the choice until its first turn lists it.
+        setModeRevision((revision) => revision + 1);
+      }
+      void refreshSessions();
+    } catch (exc) {
+      setAgentError(describeApiError(exc), owner);
+    }
+  }
+
+  function openAutoEntry() {
+    if (!agentId) return;
+    setView("chat");
+    setSidebarOpen(false);
+    setCommandReply(null);
+    setFocus(null);
+    setError("");
+    sessionIdRef.current = "";
+    setSessionId("");
+    pushPath(pathForView("chat", "", agentIdRef.current));
   }
 
   // A send request is pending per session, so turns in other sessions (and in
@@ -2109,7 +2407,15 @@ export default function App() {
     }
     const restore = restoreSessionRef.current;
     restoreSessionRef.current = "";
-    const target = restore && list.some((item) => item.id === restore) ? restore : list[0].id;
+    // A fresh open (no session in the URL) lands on the auto entry; only an
+    // explicit restore target re-opens a session automatically.
+    if (!sessionIdRef.current && !restore) return;
+    const target = restore && list.some((item) => item.id === restore) ? restore : "";
+    if (!target) {
+      sessionIdRef.current = "";
+      setSessionId("");
+      return;
+    }
     sessionAgentRef.current[target] = forAgent;
     sessionIdRef.current = target;
     setSessionId(target);
@@ -2552,15 +2858,22 @@ export default function App() {
     return result;
   }
 
-  function newSession() {
-    if (!agentId) return;
+  /** 新建会话 creates a manual session that never takes part in routing. */
+  function newSession(): string {
+    if (!agentId) return "";
+    const id = newSessionId();
+    const forAgent = agentIdRef.current || agentId;
+    sessionAgentRef.current[id] = forAgent;
     setView("chat");
     setSidebarOpen(false);
     setCommandReply(null);
-    sessionIdRef.current = "";
-    setSessionId("");
+    setFocus(null);
+    sessionIdRef.current = id;
+    setSessionId(id);
+    markSessionLoaded(id);
     setError("");
-    pushPath(pathForView("chat", "", agentIdRef.current));
+    pushPath(pathForView("chat", id, forAgent));
+    return id;
   }
 
   /** Ask about a random note in a fresh chat with the note quoted. */
@@ -2569,8 +2882,8 @@ export default function App() {
       openView("chat");
       return;
     }
-    newSession();
-    const key = sessionKey(agentId, "");
+    const id = newSession();
+    const key = sessionKey(agentId, id);
     setQuotesByKey((current) => ({ ...current, [key]: noteQuote(note) }));
     setDraftFor(key, "");
     clearAttachmentsFor(key);
@@ -2745,6 +3058,124 @@ export default function App() {
     return <div className="loading-screen">Loading Agent Command Center…</div>;
   }
 
+  const autoEntryMode = !sessionId;
+  const sessionMode =
+    currentSession?.mode ??
+    (optimisticAutoRef.current.has(sessionId) ? "auto" : "manual");
+  const viaBannerText =
+    viaBanner && viaBanner.sessionId === sessionId
+      ? viaBanner.kind === "created"
+        ? "来自自动入口 · 已新建自动会话"
+        : "来自自动入口 · 已归入本会话"
+      : "";
+
+  const autoEntryHero = (
+    <div className="auto-entry-hero">
+      <span className="auto-entry-kicker">✦ 自动入口</span>
+      <h1>问我就行</h1>
+      <p>
+        在自动入口问一句，自动归到相关的自动会话或新开一条。发送后跳进那个会话，之后就在里面接着问，不再经过路由。
+      </p>
+    </div>
+  );
+
+  const autoEntryExtras = (
+    <>
+      {autoEntryRouting && (
+        <div className="auto-entry-route-status" role="status">
+          <span className="auto-entry-route-dot" aria-hidden="true" />
+          <span>正在判断去向…</span>
+          <button
+            type="button"
+            className="auto-entry-cancel-route"
+            onClick={cancelAutoEntryRouting}
+          >
+            取消
+          </button>
+        </div>
+      )}
+      {autoEntryError && (
+        <div className="auto-entry-route-error" role="alert">
+          <div className="auto-entry-route-error-title">⚠ {autoEntryError}</div>
+          <div className="auto-entry-route-error-note">
+            没有兜底——不会自动替你新开或续接会话。
+          </div>
+          <div className="auto-entry-route-error-actions">
+            <button
+              type="button"
+              className="primary"
+              onClick={retryAutoEntryRoute}
+            >
+              重试路由
+            </button>
+            <button
+              type="button"
+              onClick={() => setAutoEntryPickerOpen((open) => !open)}
+            >
+              改到指定会话 / 新开会话…
+            </button>
+          </div>
+          {autoEntryPickerOpen && (
+            <div className="auto-entry-picker">
+              <div className="auto-entry-picker-label">
+                把这条消息发到（你亲自指定，不经过路由）：
+              </div>
+              <button
+                type="button"
+                onClick={() => void pickAutoEntryDestination(null)}
+              >
+                <span>＋ 新开自动会话</span>
+                <span className="auto-entry-picker-tag">新会话 · 自动</span>
+              </button>
+              {sessions
+                .filter((item) => !item.archived)
+                .map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => void pickAutoEntryDestination(item.id)}
+                  >
+                    <span>{item.title || "新会话"}</span>
+                    <span className="auto-entry-picker-tag">
+                      {item.mode === "auto" ? "✦ 自动" : "手动"}
+                    </span>
+                  </button>
+                ))}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+
+  const sessionTopBar = sessionId ? (
+    <div className="session-mode-bar">
+      <span
+        className={`session-mode-chip ${sessionMode === "auto" ? "auto" : "manual"}`}
+        title={
+          sessionMode === "auto"
+            ? "自动入口的新问题可以续接到这条会话；你在这里直接发言不经过路由"
+            : "手动会话：不在自动路由的候选里"
+        }
+      >
+        <span className="session-mode-dot" aria-hidden="true" />
+        {sessionMode === "auto" ? "自动维护中" : "手动会话"}
+      </span>
+      <button
+        type="button"
+        className="session-mode-toggle"
+        onClick={() => void toggleSessionMode(sessionId)}
+        title={
+          sessionMode === "auto"
+            ? "接管后不再被自动路由投递"
+            : "交还后回到自动路由候选"
+        }
+      >
+        {sessionMode === "auto" ? "接管" : "交还自动"}
+      </button>
+    </div>
+  ) : null;
+
   if (!auth) {
     return <Login onLogin={() => void bootstrap()} notice={loginNotice} />;
   }
@@ -2802,8 +3233,9 @@ export default function App() {
         unread={unreadBySession}
         sessionId={sessionId}
         onSelectSession={openSession}
+        onSelectAutoEntry={openAutoEntry}
+        autoEntryActive={view === "chat" && !sessionId}
         onNewSession={newSession}
-        newSessionActive={view === "chat" && !sessionId}
         onDeleteSession={(id) => {
           setSessionToDelete(sessions.find((item) => item.id === id) ?? null);
         }}
@@ -2935,15 +3367,15 @@ export default function App() {
               onStopTask={(taskId) => void stopSessionTask(taskId)}
               liveArtifacts={live.artifacts}
               frozen={live.frozen}
-              sending={chatSending}
-              tracking={tracking}
-              pendingSend={pendingHere}
-              error={error}
-              notice={live.notice}
-              commandReply={visibleCommandReply}
-              claudeCommands={claudeCommands}
+              sending={autoEntryMode ? false : chatSending}
+              tracking={autoEntryMode ? false : tracking}
+              pendingSend={autoEntryMode ? autoEntryRouting : pendingHere}
+              error={autoEntryMode ? "" : error}
+              notice={autoEntryMode ? "" : live.notice}
+              commandReply={autoEntryMode ? null : visibleCommandReply}
+              claudeCommands={autoEntryMode ? [] : claudeCommands}
               draft={draft}
-              quote={quotesByKey[activeKey] ?? ""}
+              quote={autoEntryMode ? "" : quotesByKey[activeKey] ?? ""}
               attachments={attachments}
               canSend={Boolean(agentId) && sessionLoaded}
               queuedMessages={queuedMessages}
@@ -2962,13 +3394,21 @@ export default function App() {
               onClearQuote={() => clearQuoteFor(activeKey)}
               onAddAttachment={(file) => addAttachmentFor(activeKey, file)}
               onRemoveAttachment={(path) => removeAttachmentFor(activeKey, path)}
-              onSend={send}
-              onVoiceSend={sendVoice}
+              onSend={autoEntryMode ? sendFromAutoEntry : send}
+              onVoiceSend={autoEntryMode ? sendVoiceFromAutoEntry : sendVoice}
               onVoiceCancelled={() => showAppTip("录音已取消")}
               onCancel={() => void cancel()}
               onQuote={quote}
               sessionId={sessionId}
               draftKey={activeKey}
+              autoEntry={autoEntryMode}
+              hero={autoEntryMode ? autoEntryHero : undefined}
+              topBar={sessionTopBar}
+              viaBanner={viaBannerText}
+              composerExtras={autoEntryMode ? autoEntryExtras : undefined}
+              placeholder={
+                autoEntryMode ? "直接问，自动归到相关会话或新开一条…" : undefined
+              }
             />
           )}
         </main>

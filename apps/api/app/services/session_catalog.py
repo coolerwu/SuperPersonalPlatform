@@ -11,7 +11,9 @@ conversation bindings in the settings store.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -248,6 +250,58 @@ def _shape_messages(
     return rows
 
 
+def _entry_timestamp_ms(raw: bytes) -> int | None:
+    try:
+        entry = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if not isinstance(entry, dict):
+        return None
+    if entry.get("type") not in ("user", "assistant"):
+        return None
+    if entry.get("isSidechain") or entry.get("isMeta"):
+        return None
+    stamp = entry.get("timestamp")
+    if not isinstance(stamp, str) or not stamp:
+        return None
+    try:
+        moment = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return int(moment.timestamp() * 1000)
+
+
+def _last_turn_timestamp_ms(path: Path) -> int | None:
+    """Read a transcript backwards in blocks for the latest turn timestamp."""
+    try:
+        handle = path.open("rb")
+        size = path.stat().st_size
+    except OSError:
+        return None
+    with handle:
+        position = size
+        remainder = b""
+        chunk = 65536
+        while position > 0:
+            step = min(chunk, position)
+            position -= step
+            handle.seek(position)
+            data = handle.read(step) + remainder
+            lines = data.split(b"\n")
+            remainder = lines[0]
+            for raw in reversed(lines[1:]):
+                if not raw.strip():
+                    continue
+                found = _entry_timestamp_ms(raw)
+                if found is not None:
+                    return found
+        if remainder.strip():
+            return _entry_timestamp_ms(remainder)
+        return None
+
+
 class SessionCatalog:
     def __init__(self, store: Any, *, home: Path | None = None) -> None:
         self._store = store
@@ -264,6 +318,28 @@ class SessionCatalog:
     def owns(self, agent_id: str, session_id: str) -> bool:
         """Whether the Agent's project holds this session's transcript."""
         return self._owns(agent_id, session_id)
+
+    def last_turn_activity_ms(self, session_id: str, agent_id: str) -> int | None:
+        """Timestamp of the latest user/assistant transcript row, in UTC ms.
+
+        Used for auto-archive idleness: rename/tag rows also bump the file's
+        mtime, so only a real conversation row counts as activity.
+        """
+        if not self._owns(agent_id, session_id):
+            return None
+        path = transcript_path(session_id, agent_id, home=self._home)
+        return _last_turn_timestamp_ms(path)
+
+    async def exists_anywhere(self, session_id: str) -> bool:
+        """Whether any configured Agent holds this session's transcript."""
+        if not is_canonical_uuid(session_id):
+            return False
+        settings = await self._store.get()
+        return any(
+            transcript_path(session_id, agent.id, home=self._home).is_file()
+            for agent in settings.agents
+            if valid_agent_id(agent.id)
+        )
 
     async def subagents(
         self, session_id: str, agent_id: str

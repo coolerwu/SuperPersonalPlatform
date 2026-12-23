@@ -32,8 +32,9 @@ function makeProps(sessions: SessionSummary[]) {
     unread: {},
     sessionId: "",
     onSelectSession: noop,
+    onSelectAutoEntry: noop,
+    autoEntryActive: false,
     onNewSession: noop,
-    newSessionActive: false,
     onDeleteSession: noop,
     onRenameSession: noop,
     onArchiveSession: noop,
@@ -84,6 +85,36 @@ describe("Sidebar capability menu", () => {
     const head = screen.getByRole("button", { name: "Agent 能力" });
     expect(head.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("技能")).toBeTruthy();
+  });
+});
+
+describe("Sidebar automatic entry", () => {
+  it("pins the auto entry above the new-session button and marks it active", () => {
+    const onSelectAutoEntry = vi.fn();
+    render(
+      <Sidebar
+        {...makeProps([session({ id: "a", title: "自动会话", mode: "auto" })])}
+        onSelectAutoEntry={onSelectAutoEntry}
+        autoEntryActive
+      />,
+    );
+    const entry = screen.getByRole("button", { name: /自动入口/ });
+    expect(entry.className).toContain("active");
+    fireEvent.click(entry);
+    expect(onSelectAutoEntry).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /新建会话/ })).toBeTruthy();
+  });
+
+  it("shows the auto badge only on auto sessions", () => {
+    render(
+      <Sidebar
+        {...makeProps([
+          session({ id: "a", title: "自动会话", mode: "auto" }),
+          session({ id: "m", title: "手动会话", mode: "manual" }),
+        ])}
+      />,
+    );
+    expect(screen.getAllByText("✦ 自动")).toHaveLength(1);
   });
 });
 

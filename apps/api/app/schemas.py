@@ -283,12 +283,36 @@ class ChatRequest(BaseModel):
     content: str = Field(min_length=1)
     client_message_id: str | None = None
     agent_id: str = "default"
+    # Explicit destination "新开自动会话" from the auto entry failure picker.
+    mark_auto: bool = False
 
 
 class TurnAcceptedOut(BaseModel):
     session_id: str
     turn_id: str
     accepted: bool = True
+
+
+class AutoChatRequest(BaseModel):
+    agent_id: str = "default"
+    content: str = Field(min_length=1)
+    request_id: str = Field(min_length=1, max_length=64)
+    # User-typed text used for routing; ``content`` may also carry the
+    # attachment block that is sent to the destination session.
+    route_text: str | None = None
+
+
+class AutoTurnAcceptedOut(TurnAcceptedOut):
+    # True when routing (or the explicit destination) created a new auto session.
+    created: bool = False
+
+
+class AutoCancelRequest(BaseModel):
+    request_id: str = Field(min_length=1, max_length=64)
+
+
+class SessionModeIn(BaseModel):
+    mode: Literal["auto", "manual"]
 
 
 class SessionSummaryOut(BaseModel):
@@ -299,6 +323,7 @@ class SessionSummaryOut(BaseModel):
     channel_name: str | None = None
     busy: bool = False
     archived: bool = False
+    mode: Literal["auto", "manual"] = "manual"
 
 
 class SessionArchiveIn(BaseModel):
@@ -504,6 +529,7 @@ class KnowledgeConfigUpdate(BaseModel):
 
 class AppSettingsUpdate(BaseModel):
     session_retention_days: int = Field(ge=0, le=3650)
+    auto_session_archive_days: int | None = Field(default=None, ge=0, le=365)
 
 
 class MapsConfigUpdate(BaseModel):

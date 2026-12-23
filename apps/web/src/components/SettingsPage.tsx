@@ -66,6 +66,7 @@ export function SettingsPage(props: SettingsPageProps) {
   const [system, setSystem] = useState<SystemInfo | null>(null);
   const [systemError, setSystemError] = useState("");
   const [retentionDays, setRetentionDays] = useState(30);
+  const [autoArchiveDays, setAutoArchiveDays] = useState(14);
   const [savingRetention, setSavingRetention] = useState(false);
   const [retentionNotice, setRetentionNotice] = useState("");
   const [retentionError, setRetentionError] = useState("");
@@ -113,6 +114,9 @@ export function SettingsPage(props: SettingsPageProps) {
       .then((next) => {
         if (!active) return;
         setRetentionDays(next.session_retention_days);
+        if (typeof next.auto_session_archive_days === "number") {
+          setAutoArchiveDays(next.auto_session_archive_days);
+        }
       })
       .catch((exc) => {
         if (active) setRetentionError(errorText(exc));
@@ -134,9 +138,18 @@ export function SettingsPage(props: SettingsPageProps) {
           0,
           Math.min(3650, Math.round(retentionDays || 0)),
         ),
+        auto_session_archive_days: Math.max(
+          0,
+          Math.min(365, Math.round(autoArchiveDays || 0)),
+        ),
       });
       setRetentionDays(next.session_retention_days);
-      setRetentionNotice("已保存；Claude Code 会按新的保留期清理超期会话。");
+      if (typeof next.auto_session_archive_days === "number") {
+        setAutoArchiveDays(next.auto_session_archive_days);
+      }
+      setRetentionNotice(
+        "已保存：保留期设置交给 Claude Code 清理；自动会话归档天数由平台按天检查。",
+      );
     } catch (exc) {
       setRetentionError(errorText(exc));
     } finally {
@@ -466,6 +479,22 @@ export function SettingsPage(props: SettingsPageProps) {
                 value={retentionDays}
                 onChange={(event) =>
                   setRetentionDays(Number(event.target.value) || 0)
+                }
+              />
+              <p className="hint">
+                自动会话多久没有新消息就自动归档（不删除，收进「已归档」）：默认 14 天，可设
+                1–365 天，设为 0 关闭。只影响自动会话及其最后一条消息的时间；手动会话和接管过的会话不参与。
+              </p>
+              <label className="field-label" htmlFor="auto-archive-days">自动会话归档天数</label>
+              <input
+                id="auto-archive-days"
+                type="number"
+                min={0}
+                max={365}
+                step={1}
+                value={autoArchiveDays}
+                onChange={(event) =>
+                  setAutoArchiveDays(Number(event.target.value) || 0)
                 }
               />
               {retentionError && <div className="error-banner">{retentionError}</div>}

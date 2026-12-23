@@ -15,14 +15,19 @@ def _store(request: Request) -> SettingsStore:
     return store if store is not None else get_settings_store()
 
 
-def _settings_out(retention_days: int) -> dict[str, int]:
-    return {"session_retention_days": int(retention_days)}
+def _settings_out(retention_days: int, auto_archive_days: int) -> dict[str, int]:
+    return {
+        "session_retention_days": int(retention_days),
+        "auto_session_archive_days": int(auto_archive_days),
+    }
 
 
 @router.get("")
 async def get_settings(request: Request) -> dict[str, int]:
     runtime = (await _store(request).get()).runtime
-    return _settings_out(runtime.session_retention_days)
+    return _settings_out(
+        runtime.session_retention_days, runtime.auto_session_archive_days
+    )
 
 
 @router.put("")
@@ -30,7 +35,12 @@ async def update_settings(
     payload: AppSettingsUpdate, request: Request
 ) -> dict[str, int]:
     store = _store(request)
-    await store.update_runtime(session_retention_days=payload.session_retention_days)
+    updates: dict[str, int] = {
+        "session_retention_days": payload.session_retention_days
+    }
+    if payload.auto_session_archive_days is not None:
+        updates["auto_session_archive_days"] = payload.auto_session_archive_days
+    await store.update_runtime(**updates)
     runtime = (await store.get()).runtime
     try:
         await sync_cleanup_period(runtime.session_retention_days)
@@ -39,4 +49,6 @@ async def update_settings(
             status_code=500,
             detail=f"保留天数已保存，但写入 Claude 设置失败：{exc}",
         ) from exc
-    return _settings_out(runtime.session_retention_days)
+    return _settings_out(
+        runtime.session_retention_days, runtime.auto_session_archive_days
+    )

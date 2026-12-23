@@ -1,7 +1,8 @@
 import {
-  ClipboardEvent,
-  DragEvent,
-  KeyboardEvent,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -98,6 +99,13 @@ type ChatPanelProps = {
   onQuote: (text: string) => void;
   sessionId: string;
   draftKey: string;
+  /** Automatic entry: no transcript history, no slash commands, custom hero. */
+  autoEntry?: boolean;
+  hero?: ReactNode;
+  topBar?: ReactNode;
+  viaBanner?: string;
+  composerExtras?: ReactNode;
+  placeholder?: string;
 };
 
 type UploadItem = {
@@ -196,7 +204,7 @@ export function ChatPanel(props: ChatPanelProps) {
   const uploading = uploads.length > 0;
   const commandQuery = slashCommandQuery(props.draft);
   const commandMatches =
-    commandQuery === null
+    props.autoEntry || commandQuery === null
       ? []
       : filterSlashCommands(commandQuery, props.claudeCommands);
   const commandMenuOpen = commandMatches.length > 0 && !commandMenuDismissed;
@@ -691,45 +699,59 @@ export function ChatPanel(props: ChatPanelProps) {
   }
 
   return (
-    <section className="chat-panel">
+    <section className={props.autoEntry ? "chat-panel auto-entry-panel" : "chat-panel"}>
+      {props.topBar}
       <div className="message-scroll" ref={scrollRef}>
         <div className="message-flow" ref={contentRef}>
-          <MessageList
-            messages={props.messages}
-            queuedMessages={props.queuedMessages}
-            queuedInfo={props.queuedInfo}
-            cancellingQueued={props.cancellingQueued}
-            onCancelQueued={props.onCancelQueued}
-            loading={props.loading}
-            loadError={props.loadError}
-            onReload={reloadSession}
-            onUseSuggestion={applySuggestion}
-            streamText={throttledStreamText}
-            rounds={liveRounds}
-            subagents={props.subagents}
-            canLoadEarlier={props.canLoadEarlier}
-            loadingEarlier={props.loadingEarlier}
-            onLoadEarlier={props.onLoadEarlier}
-            historySubagents={props.historySubagents}
-            onRequestSubagents={props.onRequestSubagents}
-            liveArtifacts={props.liveArtifacts}
-            frozen={props.frozen}
-            sending={props.sending}
-            tracking={props.tracking}
-            error={props.error}
-            commandReply={props.commandReply}
-            agentId={props.agentId}
-            agentName={props.agentName}
-            onQuote={quoteFromMessage}
-            scrollRef={scrollRef}
-            pauseFollow={pauseFollow}
-            focusMessageId={props.focusMessageId}
-            focusMessageNonce={props.focusMessageNonce}
-          />
+          {props.autoEntry ? (
+            props.hero
+          ) : (
+            <>
+              {props.viaBanner && (
+                <div className="via-banner" role="status">
+                  {props.viaBanner}
+                </div>
+              )}
+              <MessageList
+                messages={props.messages}
+                queuedMessages={props.queuedMessages}
+                queuedInfo={props.queuedInfo}
+                cancellingQueued={props.cancellingQueued}
+                onCancelQueued={props.onCancelQueued}
+                loading={props.loading}
+                loadError={props.loadError}
+                onReload={reloadSession}
+                onUseSuggestion={applySuggestion}
+                streamText={throttledStreamText}
+                rounds={liveRounds}
+                subagents={props.subagents}
+                canLoadEarlier={props.canLoadEarlier}
+                loadingEarlier={props.loadingEarlier}
+                onLoadEarlier={props.onLoadEarlier}
+                historySubagents={props.historySubagents}
+                onRequestSubagents={props.onRequestSubagents}
+                liveArtifacts={props.liveArtifacts}
+                frozen={props.frozen}
+                sending={props.sending}
+                tracking={props.tracking}
+                error={props.error}
+                commandReply={props.commandReply}
+                agentId={props.agentId}
+                agentName={props.agentName}
+                onQuote={quoteFromMessage}
+                scrollRef={scrollRef}
+                pauseFollow={pauseFollow}
+                focusMessageId={props.focusMessageId}
+                focusMessageNonce={props.focusMessageNonce}
+              />
+            </>
+          )}
         </div>
       </div>
 
-      <SelectionQuote scrollRef={scrollRef} onQuote={quoteFromMessage} />
+      {!props.autoEntry && (
+        <SelectionQuote scrollRef={scrollRef} onQuote={quoteFromMessage} />
+      )}
 
       <div className="composer">
         {!atBottom && (props.sending || props.streamText) && (
@@ -1043,7 +1065,9 @@ export function ChatPanel(props: ChatPanelProps) {
             aria-expanded={commandMenuOpen}
             aria-controls={commandMenuOpen ? "composer-command-list" : undefined}
             placeholder={
-              !props.canSend
+              props.placeholder
+                ? props.placeholder
+                : !props.canSend
                 ? props.loadError
                   ? "会话加载失败，点击重试"
                   : props.loading
@@ -1178,6 +1202,7 @@ export function ChatPanel(props: ChatPanelProps) {
             )}
           </div>
         </div>
+        {props.composerExtras}
         <input
           ref={fileInputRef}
           type="file"

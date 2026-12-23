@@ -170,6 +170,15 @@ export type SessionSummary = {
   channel_name: string | null;
   busy: boolean;
   archived: boolean;
+  /** Routing mode: auto sessions may receive auto-entry messages. */
+  mode?: "auto" | "manual";
+};
+
+export type AutoSendResult = {
+  session_id: string;
+  turn_id: string;
+  accepted: boolean;
+  created: boolean;
 };
 
 /** The conversation a composer action belongs to; empty id means a new chat. */
@@ -584,6 +593,7 @@ export type RandomNoteResponse = {
 
 export type AppSettings = {
   session_retention_days: number;
+  auto_session_archive_days: number;
 };
 
 export type MapsConfig = {

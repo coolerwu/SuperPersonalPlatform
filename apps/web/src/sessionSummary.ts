@@ -18,7 +18,8 @@ export function sessionSummariesEqual(
       left.channel_type !== right.channel_type ||
       left.channel_name !== right.channel_name ||
       left.busy !== right.busy ||
-      left.archived !== right.archived
+      left.archived !== right.archived ||
+      left.mode !== right.mode
     ) {
       return false;
     }

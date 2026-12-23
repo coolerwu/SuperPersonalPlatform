@@ -25,6 +25,9 @@ logger = logging.getLogger(__name__)
 
 class RuntimeSection(BaseModel):
     session_retention_days: int = Field(default=0, ge=0)
+    # Auto sessions with no new turn for this many days are archived (not
+    # deleted). 0 turns automatic archiving off.
+    auto_session_archive_days: int = Field(default=14, ge=0, le=365)
     # One-way marker: the legacy app_configs retention value has been imported
     # (or the legacy table was absent) on a previous boot.
     legacy_import_done: bool = False

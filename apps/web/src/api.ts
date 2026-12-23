@@ -12,6 +12,7 @@ import type {
   AsrConfig,
   ArtifactPreview,
   Attachment,
+  AutoSendResult,
   BacktestDetail,
   BacktestMeta,
   BacktestResult,
@@ -281,6 +282,11 @@ export const api = {
       `/api/sessions/${encodeURIComponent(sessionId)}/archive?agent_id=${encodeURIComponent(agentId)}`,
       { method: "POST", body: JSON.stringify({ archived }) },
     ),
+  setSessionMode: (sessionId: string, agentId: string, mode: "auto" | "manual") =>
+    request<{ mode: "auto" | "manual" }>(
+      `/api/sessions/${encodeURIComponent(sessionId)}/mode?agent_id=${encodeURIComponent(agentId)}`,
+      { method: "POST", body: JSON.stringify({ mode }) },
+    ),
   deleteSession: (sessionId: string, agentId: string) =>
     request<{ deleted: boolean }>(
       `/api/sessions/${encodeURIComponent(sessionId)}?agent_id=${encodeURIComponent(agentId)}`,
@@ -372,10 +378,36 @@ export const api = {
       method: "POST",
     }),
 
-  sendMessage: (input: { agent_id: string; session_id: string; content: string }) =>
+  sendMessage: (input: {
+    agent_id: string;
+    session_id: string;
+    content: string;
+    mark_auto?: boolean;
+  }) =>
     request<{ session_id: string; turn_id: string; accepted: boolean }>("/api/chat/messages", {
       method: "POST",
       body: JSON.stringify(input),
+    }),
+
+  sendAutoMessage: (
+    input: {
+      agent_id: string;
+      content: string;
+      request_id: string;
+      route_text?: string;
+    },
+    signal?: AbortSignal,
+  ) =>
+    request<AutoSendResult>("/api/chat/auto/messages", {
+      method: "POST",
+      body: JSON.stringify(input),
+      signal,
+    }),
+
+  cancelAutoMessage: (requestId: string) =>
+    request<{ cancelled: boolean }>("/api/chat/auto/cancel", {
+      method: "POST",
+      body: JSON.stringify({ request_id: requestId }),
     }),
 
   runChatCommand: (payload: { agent_id: string; session_id: string | null; command: string }) =>
@@ -396,6 +428,7 @@ export const api = {
   getSettings: () => request<AppSettings>("/api/settings"),
   updateSettings: (payload: {
     session_retention_days: number;
+    auto_session_archive_days?: number;
   }) =>
     request<AppSettings>("/api/settings", {
       method: "PUT",
