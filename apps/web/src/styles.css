@@ -4606,10 +4606,6 @@ textarea {
   padding: 8px 10px;
 }
 
-.pearl .sidebar-workspace .new-session {
-  margin: 0 0 2px;
-}
-
 .pearl .sidebar-workspace .session-list {
   padding-bottom: 4px;
 }
@@ -4776,10 +4772,9 @@ textarea {
   color: #4b3bdb;
 }
 
-.pearl .sidebar-action.new-session {
+.pearl .sidebar-action:is(.new-session, .auto-entry) {
   justify-content: center;
   height: 44px;
-  margin: 4px 0 8px;
   padding: 0 14px;
   border-radius: 999px;
   background: linear-gradient(120deg, #0fb5a6, #7a6cff);
@@ -4789,25 +4784,33 @@ textarea {
   box-shadow: 0 8px 22px rgba(122, 108, 255, 0.28);
 }
 
-.pearl .sidebar-action.new-session .sidebar-action-icon {
+.pearl .sidebar-action.auto-entry {
+  margin: 4px 0 0;
+}
+
+.pearl .sidebar-action.new-session {
+  margin: 0 0 2px;
+}
+
+.pearl .sidebar-action:is(.new-session, .auto-entry) .sidebar-action-icon {
   width: auto;
   color: #fff;
   font-size: 16px;
 }
 
-.pearl .sidebar-action.new-session:hover,
-.pearl .sidebar-action.new-session.active {
+.pearl .sidebar-action:is(.new-session, .auto-entry):hover,
+.pearl .sidebar-action:is(.new-session, .auto-entry).active {
   background: linear-gradient(120deg, #0aa093, #6a5cf0);
   color: #fff;
 }
 
 @media (max-width: 860px) {
-  .pearl .sidebar-action.new-session {
+  .pearl .sidebar-action:is(.new-session, .auto-entry) {
     height: 48px;
     font-size: 15px;
   }
 
-  .pearl .sidebar-action.new-session .sidebar-action-icon {
+  .pearl .sidebar-action:is(.new-session, .auto-entry) .sidebar-action-icon {
     font-size: 18px;
   }
 }
@@ -8150,14 +8153,6 @@ details.run-trace-subagent.history {
   font-size: 14px;
   line-height: 1.6;
   margin: 0;
-}
-.auto-entry {
-  font-weight: 600;
-  margin-bottom: 2px;
-  border: 1px solid transparent;
-}
-.auto-entry.active {
-  border-color: rgb(var(--accent-rgb) / 0.2);
 }
 .session-mode-badge {
   display: inline-flex;

@@ -184,4 +184,24 @@ describe("Sidebar session archive", () => {
     fireEvent.click(button);
     expect(onArchive).not.toHaveBeenCalled();
   });
+
+  it("sits directly above the Agent capability menu", () => {
+    render(
+      <Sidebar
+        {...makeProps([
+          session({ id: "a", title: "当前会话" }),
+          session({ id: "z", title: "归档会话", archived: true }),
+        ])}
+      />,
+    );
+    const archivedGroup = screen
+      .getByRole("button", { name: /已归档/ })
+      .closest(".archived-group");
+    const capabilitiesMenu = screen
+      .getByRole("button", { name: "Agent 能力" })
+      .closest(".sidebar-menu");
+    expect(archivedGroup).not.toBeNull();
+    expect(capabilitiesMenu).not.toBeNull();
+    expect(archivedGroup?.nextElementSibling).toBe(capabilitiesMenu);
+  });
 });

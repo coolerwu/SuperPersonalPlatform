@@ -403,56 +403,56 @@ export function Sidebar(props: SidebarProps) {
               />
             ))}
           </div>
-          {archivedSessions.length > 0 && (
-            <div
-              className={`sidebar-group archived-group ${archivedOpen ? "open" : ""}`}
-            >
-              <button
-                type="button"
-                className="sidebar-group-head archived-group-head"
-                aria-expanded={archivedOpen}
-                onClick={() => setArchivedOpen((current) => !current)}
-              >
-                <span className="sidebar-group-label">已归档</span>
-                <span className="archived-group-meta">
-                  <span className="sidebar-group-count">
-                    {archivedSessions.length}
-                  </span>
-                  <svg
-                    className="archived-chevron"
-                    viewBox="0 0 24 24"
-                    width="12"
-                    height="12"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    aria-hidden="true"
-                  >
-                    <path d="m9 6 6 6-6 6" />
-                  </svg>
-                </span>
-              </button>
-              {archivedOpen && (
-                <div className="session-list archived-list">
-                  {archivedSessions.map((session) => (
-                    <SessionRow
-                      key={session.id}
-                      session={session}
-                      selected={session.id === props.sessionId}
-                      unread={props.unread[session.id]}
-                      onSelect={props.onSelectSession}
-                      onRename={props.onRenameSession}
-                      onDelete={props.onDeleteSession}
-                      onArchive={props.onArchiveSession}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
         </div>
+        {archivedSessions.length > 0 && (
+          <div
+            className={`sidebar-group archived-group ${archivedOpen ? "open" : ""}`}
+          >
+            <button
+              type="button"
+              className="sidebar-group-head archived-group-head"
+              aria-expanded={archivedOpen}
+              onClick={() => setArchivedOpen((current) => !current)}
+            >
+              <span className="sidebar-group-label">已归档</span>
+              <span className="archived-group-meta">
+                <span className="sidebar-group-count">
+                  {archivedSessions.length}
+                </span>
+                <svg
+                  className="archived-chevron"
+                  viewBox="0 0 24 24"
+                  width="12"
+                  height="12"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m9 6 6 6-6 6" />
+                </svg>
+              </span>
+            </button>
+            {archivedOpen && (
+              <div className="session-list archived-list">
+                {archivedSessions.map((session) => (
+                  <SessionRow
+                    key={session.id}
+                    session={session}
+                    selected={session.id === props.sessionId}
+                    unread={props.unread[session.id]}
+                    onSelect={props.onSelectSession}
+                    onRename={props.onRenameSession}
+                    onDelete={props.onDeleteSession}
+                    onArchive={props.onArchiveSession}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
         <SidebarMenu
           title="Agent 能力"
