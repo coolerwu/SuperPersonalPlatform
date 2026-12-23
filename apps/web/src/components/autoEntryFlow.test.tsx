@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SessionSummary } from "../types";
@@ -102,6 +102,7 @@ function session(overrides: Partial<SessionSummary> = {}): SessionSummary {
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   window.history.replaceState(null, "", "/");
   state.sessions = [session()];
   state.autoSend = null;
@@ -167,6 +168,40 @@ describe("auto entry flow", () => {
     expect(screen.queryByText("来自自动入口 · 已新建会话")).toBeNull();
   });
 
+
+  it("resumes an in-flight auto route after a page reload", async () => {
+    const pending: { resolve?: (value: unknown) => void } = {};
+    let calls = 0;
+    state.autoSend = () => {
+      calls += 1;
+      if (calls === 1) return new Promise(() => {});
+      return new Promise((resolve) => {
+        pending.resolve = resolve;
+      });
+    };
+    const view = await openAutoEntry();
+    fireEvent.change(view, { target: { value: "刷新测试" } });
+    fireEvent.click(screen.getByLabelText("发送"));
+    await screen.findByText("正在判断去向…");
+    const requestId = api.sendAutoMessage.mock.calls[0][0].request_id as string;
+    cleanup();
+    render(<App />);
+    await screen.findByText("正在判断去向…");
+    await waitFor(() => expect(api.sendAutoMessage).toHaveBeenCalledTimes(2));
+    expect(api.sendAutoMessage.mock.calls[1][0]).toMatchObject({
+      agent_id: "default",
+      content: "刷新测试",
+      route_text: "刷新测试",
+      request_id: requestId,
+    });
+    pending.resolve?.({
+      session_id: NEW_SID,
+      turn_id: "turn-reload",
+      accepted: true,
+      created: true,
+    });
+    await screen.findByText("来自自动入口 · 已新建会话");
+  });
 
   it("sends /-prefixed text as a plain routed message", async () => {
     const input = await openAutoEntry();
@@ -247,6 +282,29 @@ describe("auto entry flow", () => {
     await screen.findByText("来自自动入口 · 已新建会话");
   });
 
+
+  it("reuses the request id when retrying after a transport failure", async () => {
+    let attempts = 0;
+    state.autoSend = async () => {
+      attempts += 1;
+      if (attempts === 1) throw new TypeError("Failed to fetch");
+      return {
+        session_id: NEW_SID,
+        turn_id: "turn-net",
+        accepted: true,
+        created: true,
+      };
+    };
+    const input = await openAutoEntry();
+    fireEvent.change(input, { target: { value: "网络断了一下" } });
+    fireEvent.click(screen.getByLabelText("发送"));
+    await screen.findByText(/Failed to fetch/);
+    fireEvent.click(screen.getByRole("button", { name: "重试路由" }));
+    await screen.findByText("来自自动入口 · 已新建会话");
+    expect(api.sendAutoMessage.mock.calls[1][0].request_id).toBe(
+      api.sendAutoMessage.mock.calls[0][0].request_id,
+    );
+  });
 
   it("retries routing with the same draft after a failure", async () => {
     let attempts = 0;

@@ -214,6 +214,18 @@ function queuedNotice(count: number): string {
 }
 
 const AGENT_STORAGE_KEY = "acc.selectedAgent";
+const AUTO_PENDING_KEY = "acc.autoEntryPending";
+
+const PENDING_AUTO_TTL_MS = 10 * 60 * 1000;
+
+type PendingAutoRoute = {
+  agentId: string;
+  requestId: string;
+  content: string;
+  text: string;
+  attachments: Attachment[];
+  createdAt: number;
+};
 
 function readStoredAgent(): string {
   try {
@@ -229,6 +241,55 @@ function storeAgent(id: string): void {
     window.localStorage.setItem(AGENT_STORAGE_KEY, id);
   } catch {
     // Private mode or full storage: routing still works without the hint.
+  }
+}
+
+function readPendingAutoRoute(): PendingAutoRoute | null {
+  try {
+    const raw = window.sessionStorage.getItem(AUTO_PENDING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingAutoRoute>;
+    if (
+      typeof parsed.agentId !== "string" ||
+      typeof parsed.requestId !== "string" ||
+      typeof parsed.content !== "string" ||
+      typeof parsed.text !== "string" ||
+      typeof parsed.createdAt !== "number"
+    ) {
+      return null;
+    }
+    const attachments = Array.isArray(parsed.attachments)
+      ? parsed.attachments.filter(
+          (file): file is Attachment =>
+            Boolean(file) &&
+            typeof file.name === "string" &&
+            typeof file.path === "string" &&
+            typeof file.size === "number",
+        )
+      : [];
+    return {
+      agentId: parsed.agentId,
+      requestId: parsed.requestId,
+      content: parsed.content,
+      text: parsed.text,
+      attachments,
+      createdAt: parsed.createdAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function storePendingAutoRoute(pending: PendingAutoRoute | null): void {
+  try {
+    if (pending === null) {
+      window.sessionStorage.removeItem(AUTO_PENDING_KEY);
+    } else {
+      window.sessionStorage.setItem(AUTO_PENDING_KEY, JSON.stringify(pending));
+    }
+  } catch {
+    // Private mode or full storage: the route still works, only reload
+    // recovery is lost.
   }
 }
 
@@ -395,6 +456,7 @@ export default function App() {
   const sessionEventRetryRef = useRef<Record<string, number>>({});
   const streamGenerationRef = useRef(0);
   const autoEntryRequestRef = useRef("");
+  const autoEntryResumedRef = useRef(false);
   const autoEntryRoutingRef = useRef(false);
   const autoEntryAbortRef = useRef<AbortController | null>(null);
   const autoEntryPickingRef = useRef(false);
@@ -1082,26 +1144,11 @@ export default function App() {
     pushPendingUser(target, { id: optimisticId, content, turnId, queued });
   }
 
-  async function sendFromAutoEntry(
-    target: SessionTarget | null,
-    attachments: Attachment[] = [],
-    textOverride?: string,
-  ): Promise<boolean> {
+  async function submitAutoEntry(pending: PendingAutoRoute): Promise<boolean> {
     if (autoEntryRoutingRef.current) return false;
-    const resolved = resolveSend(
-      target,
-      { agentId: agentIdRef.current || agentId, sessionId: "" },
-      draftsRef.current,
-      textOverride,
-    );
-    const sendAgentId = resolved.agentId;
-    const sendKey = resolved.key;
-    const text = resolved.text;
-    if (!sendAgentId || (!text && attachments.length === 0)) return false;
-    if (sendAgentId !== (agentIdRef.current || agentId)) return false;
-    // The auto entry never interprets slash commands; `/...` is plain text.
-    const content = composeAutoEntryContent(text, attachments);
-    const requestId = newSessionId();
+    const sendAgentId = pending.agentId;
+    const sendKey = sessionKey(sendAgentId, "");
+    const requestId = pending.requestId;
     const controller = new AbortController();
     autoEntryRequestRef.current = requestId;
     autoEntryAbortRef.current = controller;
@@ -1110,13 +1157,14 @@ export default function App() {
     setAutoEntryError("");
     setAutoEntryPickerOpen(false);
     setError("");
+    storePendingAutoRoute(pending);
     try {
       const response = await api.sendAutoMessage(
         {
           agent_id: sendAgentId,
-          content,
+          content: pending.content,
           request_id: requestId,
-          route_text: text,
+          route_text: pending.text,
         },
         controller.signal,
       );
@@ -1125,13 +1173,14 @@ export default function App() {
       autoEntryAbortRef.current = null;
       autoEntryRoutingRef.current = false;
       setAutoEntryRouting(false);
+      storePendingAutoRoute(null);
       setDraftFor(sendKey, "");
       clearAttachmentsFor(sendKey);
       clearQuoteFor(sendKey);
       clearLiveNotice(response.session_id);
       optimisticUser(
         response.session_id,
-        content,
+        pending.content,
         response.turn_id,
         streamsRef.current.has(response.session_id),
       );
@@ -1148,19 +1197,98 @@ export default function App() {
       autoEntryAbortRef.current = null;
       autoEntryRoutingRef.current = false;
       setAutoEntryRouting(false);
-      if (exc instanceof DOMException && exc.name === "AbortError") return false;
-      // The server-side cancellation is the only 409 that means "cancelled";
-      // other conflicts (e.g. session being deleted) stay visible.
-      if (
-        exc instanceof ApiError &&
-        exc.status === 409 &&
-        exc.detail === "路由已取消"
-      ) {
+      if (exc instanceof DOMException && exc.name === "AbortError") {
+        storePendingAutoRoute(null);
         return false;
+      }
+      // A definitive server answer means the attempt is over. A transport
+      // failure keeps the pending record: the server may still be routing,
+      // so retrying or reloading must reuse the same request_id.
+      if (exc instanceof ApiError) {
+        storePendingAutoRoute(null);
+        // The server-side cancellation is the only 409 that means "cancelled";
+        // other conflicts (e.g. session being deleted) stay visible.
+        if (exc.status === 409 && exc.detail === "路由已取消") return false;
       }
       setAutoEntryError(describeApiError(exc));
       return false;
     }
+  }
+
+  async function sendFromAutoEntry(
+    target: SessionTarget | null,
+    attachments: Attachment[] = [],
+    textOverride?: string,
+  ): Promise<boolean> {
+    if (autoEntryRoutingRef.current) return false;
+    const resolved = resolveSend(
+      target,
+      { agentId: agentIdRef.current || agentId, sessionId: "" },
+      draftsRef.current,
+      textOverride,
+    );
+    const sendAgentId = resolved.agentId;
+    const text = resolved.text;
+    if (!sendAgentId || (!text && attachments.length === 0)) return false;
+    if (sendAgentId !== (agentIdRef.current || agentId)) return false;
+    const existing = readPendingAutoRoute();
+    if (existing && existing.agentId === sendAgentId) {
+      const sameMessage =
+        existing.text === text &&
+        JSON.stringify(existing.attachments) === JSON.stringify(attachments);
+      if (sameMessage) return submitAutoEntry(existing);
+      storePendingAutoRoute(null);
+      void api.cancelAutoMessage(existing.requestId).catch(() => undefined);
+    }
+    // The auto entry never interprets slash commands; `/...` is plain text.
+    const content = composeAutoEntryContent(text, attachments);
+    return submitAutoEntry({
+      agentId: sendAgentId,
+      requestId: newSessionId(),
+      content,
+      text,
+      attachments,
+      createdAt: Date.now(),
+    });
+  }
+
+  function resumePendingAutoRoute() {
+    const pending = readPendingAutoRoute();
+    if (!pending) return;
+    const forAgent = agentIdRef.current || agentId;
+    const key = sessionKey(pending.agentId, "");
+    if (!forAgent || pending.agentId !== forAgent) {
+      // The route belongs to another Agent; drop the message back into that
+      // Agent's draft and make sure it is not delivered from the background.
+      setDraftFor(key, pending.text);
+      setAttachmentsFor(key, pending.attachments);
+      storePendingAutoRoute(null);
+      void api.cancelAutoMessage(pending.requestId).catch(() => undefined);
+      showAppTip("上次判断的消息已放回对应 Agent 的输入框");
+      return;
+    }
+    if (Date.now() - pending.createdAt > PENDING_AUTO_TTL_MS) {
+      setDraftFor(key, pending.text);
+      setAttachmentsFor(key, pending.attachments);
+      storePendingAutoRoute(null);
+      showAppTip("上次判断已超时，消息已放回输入框");
+      return;
+    }
+    setDraftFor(key, pending.text);
+    setAttachmentsFor(key, pending.attachments);
+    void submitAutoEntry(pending);
+  }
+
+  function setAttachmentsFor(key: string, list: Attachment[]) {
+    setAttachmentsByKey((current) => {
+      if (list.length === 0) {
+        if (!current[key]) return current;
+        const next = { ...current };
+        delete next[key];
+        return next;
+      }
+      return { ...current, [key]: list };
+    });
   }
 
   async function sendVoiceFromAutoEntry(
@@ -1185,6 +1313,7 @@ export default function App() {
     autoEntryAbortRef.current = null;
     autoEntryRoutingRef.current = false;
     setAutoEntryRouting(false);
+    storePendingAutoRoute(null);
     setAutoEntryError("");
     setAutoEntryPickerOpen(false);
     void api.cancelAutoMessage(requestId).catch(() => undefined);
@@ -1194,6 +1323,13 @@ export default function App() {
   function retryAutoEntryRoute() {
     const forAgent = agentIdRef.current || agentId;
     if (!forAgent || autoEntryRoutingRef.current) return;
+    // A transport failure left the server-side attempt possibly running;
+    // resubmitting the same request_id reattaches instead of duplicating it.
+    const pending = readPendingAutoRoute();
+    if (pending && pending.agentId === forAgent) {
+      void submitAutoEntry(pending);
+      return;
+    }
     void sendFromAutoEntry(
       { agentId: forAgent, sessionId: "" },
       attachmentsByKey[sessionKey(forAgent, "")] ?? [],
@@ -1208,6 +1344,11 @@ export default function App() {
     const text = (draftsRef.current[key] ?? "").trim();
     const files = attachmentsByKey[key] ?? [];
     if (!text && files.length === 0) return;
+    const existing = readPendingAutoRoute();
+    if (existing && existing.agentId === forAgent) {
+      storePendingAutoRoute(null);
+      void api.cancelAutoMessage(existing.requestId).catch(() => undefined);
+    }
     const content = composeAutoEntryContent(text, files);
     const newSession = destination === null;
     const targetSessionId = destination ?? newSessionId();
@@ -1288,12 +1429,7 @@ export default function App() {
   }
 
   function clearAttachmentsFor(key: string) {
-    setAttachmentsByKey((current) => {
-      if (!current[key]) return current;
-      const next = { ...current };
-      delete next[key];
-      return next;
-    });
+    setAttachmentsFor(key, []);
   }
 
   function clearRetryTimer(id: string) {
@@ -2020,6 +2156,14 @@ export default function App() {
     draftKeyRef.current = key;
     setDraft(draftsRef.current[key] ?? "");
   }, [agentId, sessionId]);
+
+  useEffect(() => {
+    if (autoEntryResumedRef.current) return;
+    if (!auth || !agentId || view !== "chat" || sessionId) return;
+    autoEntryResumedRef.current = true;
+    resumePendingAutoRoute();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth, agentId, view, sessionId]);
 
   useEffect(() => {
     if (!sidebarOpen) return;

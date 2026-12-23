@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
+
 from app.services.session_router import RouteCancelled, RouteDecision, RouteError
 
 SESSION_ID = "11111111-1111-4111-8111-111111111111"
@@ -199,6 +202,75 @@ def test_auto_message_requires_router_runtime(client) -> None:
         json={"agent_id": "default", "content": "hi", "request_id": "req-7"},
     )
     assert response.status_code == 503
+
+
+def test_auto_message_duplicate_request_id_replays_result(client) -> None:
+    stub = StubRouter(decision=RouteDecision(session_id=AUTO_SID))
+    registry = _setup(client, stub)
+    payload = {
+        "agent_id": "default",
+        "content": "今天适合做什么",
+        "request_id": "req-replay",
+    }
+    first = client.post("/api/chat/auto/messages", json=payload)
+    second = client.post("/api/chat/auto/messages", json=payload)
+    assert first.status_code == 201
+    assert second.status_code == 201
+    assert second.json() == first.json()
+    assert stub.calls == [("default", "今天适合做什么", "req-replay")]
+    assert len(registry.turns) == 1
+
+
+def test_auto_message_reattaches_to_in_flight_request(client) -> None:
+    started = threading.Event()
+    release = threading.Event()
+
+    class BlockingRouter(StubRouter):
+        async def route(self, agent_id, content, *, request_id):
+            self.calls.append((agent_id, content, request_id))
+            started.set()
+            await asyncio.to_thread(release.wait, 5)
+            return self.decision
+
+    stub = BlockingRouter(decision=RouteDecision(session_id=AUTO_SID))
+    registry = _setup(client, stub)
+    payload = {
+        "agent_id": "default",
+        "content": "刷新之后还在吗",
+        "request_id": "req-inflight",
+    }
+    first: dict = {}
+    second: dict = {}
+
+    def post(target: dict) -> None:
+        target["response"] = client.post("/api/chat/auto/messages", json=payload)
+
+    one = threading.Thread(target=post, args=(first,))
+    two = threading.Thread(target=post, args=(second,))
+    one.start()
+    assert started.wait(5)
+    two.start()
+    release.set()
+    one.join(5)
+    two.join(5)
+    assert first["response"].status_code == 201
+    assert second["response"].status_code == 201
+    assert second["response"].json() == first["response"].json()
+    assert stub.calls == [("default", "刷新之后还在吗", "req-inflight")]
+    assert len(registry.turns) == 1
+
+
+def test_auto_message_replays_failure_for_same_request_id(client) -> None:
+    stub = StubRouter(error=RouteError("路由失败：模型不可用"))
+    registry = _setup(client, stub)
+    payload = {"agent_id": "default", "content": "hi", "request_id": "req-retry"}
+    first = client.post("/api/chat/auto/messages", json=payload)
+    second = client.post("/api/chat/auto/messages", json=payload)
+    assert first.status_code == 502
+    assert second.status_code == 502
+    assert second.json() == first.json()
+    assert len(stub.calls) == 1
+    assert registry.turns == []
 
 
 def test_auto_cancel_delegates_to_router(client) -> None:

@@ -421,6 +421,22 @@ def test_router_cancel_aborts_and_marks_cancelled(tmp_path) -> None:
     asyncio.run(run())
 
 
+def test_router_cancel_before_route_starts_stays_cancelled(tmp_path) -> None:
+    async def run():
+        store = await _seeded_store(tmp_path)
+        catalog = FakeCatalog()
+
+        async def runner(agent, content, view, state):
+            state.accept("new")
+
+        router = SessionRouter(store, catalog, agent_runner=runner)
+        assert await router.cancel("r-pre") is False
+        with pytest.raises(RouteCancelled):
+            await router.route("default", "hi", request_id="r-pre")
+
+    asyncio.run(run())
+
+
 def test_router_cancel_after_decision_discards_it(tmp_path) -> None:
     async def run():
         store = await _seeded_store(tmp_path)

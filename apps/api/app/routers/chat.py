@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
@@ -129,6 +131,86 @@ async def send_message(payload: ChatRequest, request: Request) -> TurnAcceptedOu
     return TurnAcceptedOut(session_id=payload.session_id, turn_id=turn_id)
 
 
+AUTO_ENTRY_RESULT_TTL_SECONDS = 600.0
+
+
+class _AutoEntryHttpError(Exception):
+    def __init__(self, status_code: int, detail: str) -> None:
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
+def _auto_entry_records(request: Request) -> dict[str, dict[str, Any]]:
+    records = getattr(request.app.state, "auto_entry_records", None)
+    if records is None:
+        records = {}
+        request.app.state.auto_entry_records = records
+    return records
+
+
+def _prune_auto_entry_records(records: dict[str, dict[str, Any]]) -> None:
+    now = time.monotonic()
+    for request_id, record in list(records.items()):
+        finished_at = record.get("finished_at")
+        if (
+            finished_at is not None
+            and now - finished_at > AUTO_ENTRY_RESULT_TTL_SECONDS
+        ):
+            records.pop(request_id, None)
+
+
+async def _execute_auto_entry(
+    router_service: Any,
+    registry: Any,
+    *,
+    agent_id: str,
+    content: str,
+    routing_text: str,
+    request_id: str,
+) -> dict[str, Any]:
+    try:
+        decision = await router_service.route(
+            agent_id, routing_text, request_id=request_id
+        )
+    except RouteCancelled as exc:
+        raise _AutoEntryHttpError(409, "路由已取消") from exc
+    except RouteError as exc:
+        raise _AutoEntryHttpError(502, str(exc)) from exc
+    session_id = decision.session_id
+    created = bool(decision.created)
+    if router_service.consume_cancelled(request_id):
+        if created:
+            await router_service.abandon(session_id)
+        raise _AutoEntryHttpError(409, "路由已取消")
+    try:
+        turn_id = await turn_intake.submit_turn(
+            registry,
+            Turn(
+                session_id=session_id,
+                agent_id=agent_id,
+                prompt=content,
+                source="manual",
+            ),
+        )
+    except SessionDeletingError as exc:
+        if created:
+            await router_service.abandon(session_id)
+        raise _AutoEntryHttpError(
+            409, "session or agent is being deleted; retry after it finishes"
+        ) from exc
+    except RuntimeError as exc:
+        if created:
+            await router_service.abandon(session_id)
+        raise _AutoEntryHttpError(503, "agent runtime is not running") from exc
+    return {
+        "session_id": session_id,
+        "turn_id": turn_id,
+        "accepted": True,
+        "created": created,
+    }
+
+
 @router.post("/auto/messages", response_model=AutoTurnAcceptedOut, status_code=201)
 async def send_auto_message(
     payload: AutoChatRequest, request: Request
@@ -137,6 +219,11 @@ async def send_auto_message(
 
     The routing agent runs before anything is enqueued. Failure never falls
     back to a guessed destination; the client keeps the draft and decides.
+
+    Routing is tracked by ``request_id`` and survives the HTTP request: a
+    page reload re-sends the same id and reattaches to the in-flight (or
+    already finished) attempt instead of routing or enqueuing twice. Only an
+    explicit cancel aborts it.
     """
     content = payload.content.strip()
     if not content:
@@ -147,62 +234,40 @@ async def send_auto_message(
     if router_service is None:
         raise HTTPException(status_code=503, detail="session router is not running")
     routing_text = (payload.route_text or "").strip() or content
-    route_task = asyncio.create_task(
-        router_service.route(
-            payload.agent_id, routing_text, request_id=payload.request_id
-        )
-    )
-    try:
-        # Closing the page disconnects the request; abort routing rather than
-        # delivering a message the user walked away from.
-        while not route_task.done():
-            done, _ = await asyncio.wait({route_task}, timeout=0.25)
-            if done:
-                break
-            try:
-                disconnected = await request.is_disconnected()
-            except Exception:  # noqa: BLE001 - no reliable probe in some runtimes
-                disconnected = False
-            if disconnected:
-                await router_service.cancel(payload.request_id)
-                break
-        decision = await route_task
-    except RouteCancelled as exc:
-        raise HTTPException(status_code=409, detail="路由已取消") from exc
-    except RouteError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    session_id = decision.session_id
-    created = bool(decision.created)
-    if router_service.consume_cancelled(payload.request_id):
-        if created:
-            await router_service.abandon(session_id)
-        raise HTTPException(status_code=409, detail="路由已取消")
-    try:
-        turn_id = await turn_intake.submit_turn(
-            registry,
-            Turn(
-                session_id=session_id,
+    records = _auto_entry_records(request)
+    _prune_auto_entry_records(records)
+    record = records.get(payload.request_id)
+    if record is None:
+        task = asyncio.create_task(
+            _execute_auto_entry(
+                router_service,
+                registry,
                 agent_id=payload.agent_id,
-                prompt=content,
-                source="manual",
+                content=content,
+                routing_text=routing_text,
+                request_id=payload.request_id,
             ),
+            name=f"auto-entry-{payload.request_id[:8]}",
         )
-    except SessionDeletingError as exc:
-        if created:
-            await router_service.abandon(session_id)
-        raise HTTPException(
-            status_code=409,
-            detail="session or agent is being deleted; retry after it finishes",
-        ) from exc
-    except RuntimeError as exc:
-        if created:
-            await router_service.abandon(session_id)
-        raise HTTPException(
-            status_code=503, detail="agent runtime is not running"
-        ) from exc
-    return AutoTurnAcceptedOut(
-        session_id=session_id, turn_id=turn_id, accepted=True, created=created
-    )
+        record = {"task": task, "finished_at": None}
+        records[payload.request_id] = record
+
+        def _mark_finished(
+            finished_task: asyncio.Task[Any], rec: dict[str, Any] = record
+        ) -> None:
+            rec["finished_at"] = time.monotonic()
+            if not finished_task.cancelled():
+                # Retrieve the exception so a disconnected client never leaves
+                # an unhandled task warning behind.
+                finished_task.exception()
+
+        task.add_done_callback(_mark_finished)
+    # Shield so a client disconnect (or reload) cannot cancel the shared task.
+    try:
+        result = await asyncio.shield(record["task"])
+    except _AutoEntryHttpError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    return AutoTurnAcceptedOut(**result)
 
 
 @router.post("/auto/cancel")

@@ -427,7 +427,8 @@ class SessionRouter:
     async def route(
         self, agent_id: str, content: str, *, request_id: str
     ) -> RouteDecision:
-        self._cancelled.discard(request_id)
+        if request_id in self._cancelled:
+            raise RouteCancelled()
         task = asyncio.create_task(
             self._route_locked(agent_id, content, request_id),
             name=f"route-{request_id[:8]}",
