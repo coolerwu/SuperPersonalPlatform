@@ -170,8 +170,6 @@ export type SessionSummary = {
   channel_name: string | null;
   busy: boolean;
   archived: boolean;
-  /** Routing mode: auto sessions may receive auto-entry messages. */
-  mode?: "auto" | "manual";
 };
 
 export type AutoSendResult = {
@@ -593,7 +591,7 @@ export type RandomNoteResponse = {
 
 export type AppSettings = {
   session_retention_days: number;
-  auto_session_archive_days: number;
+  session_auto_archive_days: number;
 };
 
 export type MapsConfig = {

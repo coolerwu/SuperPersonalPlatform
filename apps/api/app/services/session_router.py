@@ -33,6 +33,7 @@ MAX_READ_CHARS = 8000
 MAX_SEARCH_HITS = 20
 MAX_SEARCH_CHARS = 6000
 SNIPPET_RADIUS = 60
+PENDING_CREATED_TTL_MS = 60 * 60 * 1000
 
 ROUTER_TOOL_NAMES = (
     "list_sessions",
@@ -42,9 +43,9 @@ ROUTER_TOOL_NAMES = (
 )
 
 ROUTER_SYSTEM_PROMPT = (
-    "你是平台的会话路由器：只负责判断用户在自动入口新发的这条消息应该续接哪一条已有的自动会话，"
-    "还是新开一条自动会话；不要回答用户的问题本身。\n"
-    "只能从 list_sessions 返回的 candidates 里选会话；not_selectable 里的会话（手动或已归档）只作背景，"
+    "你是平台的会话路由器：只负责判断用户在自动入口新发的这条消息应该续接哪一条已有会话，"
+    "还是新开一条会话；不要回答用户的问题本身。\n"
+    "只能从 list_sessions 返回的 candidates 里选会话；not_selectable 里的已归档会话只作背景，"
     "不能作为目标。candidates 为空时直接 route(\"new\")。\n"
     "拿不准时优先选择新开，避免把两个话题混进同一条会话；尽量避开标着 busy=true 的忙碌会话，"
     "除非新消息明显是同一话题的延续。\n"
@@ -101,19 +102,15 @@ class RouteView:
         agent_id: str,
         catalog: Any,
         rows: list[dict[str, Any]],
-        auto_ids: set[str],
         busy_check: Callable[[str], bool] | None = None,
     ) -> None:
         self.agent_id = agent_id
         self._catalog = catalog
         self._rows = rows
-        self._auto_ids = auto_ids
         self._busy = busy_check or (lambda _sid: False)
         self._messages_cache: dict[str, list[dict[str, Any]]] = {}
         self._selectable = {
-            row["id"]
-            for row in rows
-            if row["id"] in auto_ids and not row.get("archived")
+            row["id"] for row in rows if not row.get("archived")
         }
 
     @classmethod
@@ -121,17 +118,15 @@ class RouteView:
         cls,
         agent_id: str,
         catalog: Any,
-        modes: Any,
         registry: Any | None = None,
     ) -> "RouteView":
         rows = await catalog.list_sessions(agent_id)
-        auto_ids = await modes.auto_ids()
         busy_check = (
             (lambda sid: bool(registry.is_busy(sid)))
             if registry is not None and hasattr(registry, "is_busy")
             else None
         )
-        return cls(agent_id, catalog, rows, auto_ids, busy_check)
+        return cls(agent_id, catalog, rows, busy_check)
 
     def selectable_ids(self) -> set[str]:
         return set(self._selectable)
@@ -139,12 +134,12 @@ class RouteView:
     def has_session(self, session_id: str) -> bool:
         return any(row["id"] == session_id for row in self._rows)
 
-    def is_auto(self, session_id: str) -> bool:
-        return session_id in self._auto_ids
+    def is_busy(self, session_id: str) -> bool:
+        return bool(self._busy(session_id))
 
     def add_pending(self, session_id: str, title: str, last_modified_ms: int) -> None:
-        """Expose an auto session created moments ago whose transcript is not
-        on disk yet, so a serial follow-up routing can still continue it."""
+        """Expose a session created moments ago whose transcript is not on disk
+        yet, so a serial follow-up routing can still continue it."""
         if any(row["id"] == session_id for row in self._rows):
             return
         self._rows.append(
@@ -155,7 +150,6 @@ class RouteView:
                 "archived": False,
             }
         )
-        self._auto_ids.add(session_id)
         self._selectable.add(session_id)
 
     def _title(self, session_id: str) -> str:
@@ -183,18 +177,15 @@ class RouteView:
         not_selectable: list[dict[str, Any]] = []
         for row in self._rows:
             session_id = row["id"]
-            is_auto = session_id in self._auto_ids
             archived = bool(row.get("archived"))
             entry = {
                 "session_id": session_id,
                 "title": str(row.get("title") or "新会话"),
-                "mode": "auto" if is_auto else "manual",
                 "archived": archived,
                 "last_activity_ms": int(row.get("last_modified") or 0),
                 "busy": bool(self._busy(session_id)),
             }
             if session_id in self._selectable:
-                entry["message_count"] = len(await self._messages(session_id))
                 candidates.append(entry)
             else:
                 not_selectable.append(entry)
@@ -311,8 +302,8 @@ def build_router_server(view: RouteView, state: RouteState) -> Any:
 
     @tool(
         "list_sessions",
-        "列出当前 Agent 的会话：candidates 是可选候选（未归档的自动会话，带标题、最后活动时间、忙碌、消息数）；"
-        "not_selectable 是手动或已归档的会话，只作背景、不可选。",
+        "列出当前 Agent 的会话：candidates 是可选候选（未归档的会话，带标题、最后活动时间、忙碌）；"
+        "not_selectable 是已归档会话，只作背景、不可选。",
         {"type": "object", "properties": {}},
     )
     async def list_sessions(args: dict[str, Any]) -> dict[str, Any]:
@@ -365,7 +356,7 @@ def build_router_server(view: RouteView, state: RouteState) -> Any:
             "properties": {
                 "session_id": {
                     "type": "string",
-                    "description": "候选会话 id，或 new 表示新开自动会话",
+                    "description": "候选会话 id，或 new 表示新开会话",
                 },
                 "reason": {"type": "string", "description": "可选的简短理由"},
             },
@@ -390,7 +381,7 @@ def build_router_server(view: RouteView, state: RouteState) -> Any:
 ROUTER_PROMPT_TEMPLATE = (
     "用户在自动入口发来一条新消息：\n"
     "<<<\n{content}\n>>>\n\n"
-    "请判断它应该续接哪一条自动会话，还是新开一条。先看会话清单，必要时读候选内容或搜索，"
+    "请判断它应该续接哪一条已有会话，还是新开一条。先看会话清单，必要时读候选内容或搜索，"
     "最后调用 route 给出结论。"
 )
 
@@ -403,7 +394,6 @@ class SessionRouter:
         store: Any,
         catalog: Any,
         *,
-        modes: Any,
         registry: Any | None = None,
         home: Path | None = None,
         client_factory: Callable[[Any], Any] | None = None,
@@ -413,7 +403,6 @@ class SessionRouter:
     ) -> None:
         self._store = store
         self._catalog = catalog
-        self._modes = modes
         self._registry = registry
         self._home = home
         self._factory = client_factory
@@ -423,7 +412,7 @@ class SessionRouter:
         self._locks: dict[str, asyncio.Lock] = {}
         self._tasks: dict[str, asyncio.Task[RouteDecision]] = {}
         self._cancelled: set[str] = set()
-        # Auto sessions created by routing that no catalog scan can see yet
+        # Sessions created by routing that no catalog scan can see yet
         # (their first turn has not written a transcript). Kept per Agent so
         # serial routing can continue them.
         self._pending_created: dict[str, list[tuple[str, int]]] = {}
@@ -472,16 +461,7 @@ class SessionRouter:
         return False
 
     async def abandon(self, session_id: str) -> None:
-        """Undo a created auto session when it never received its message."""
-        self._forget_pending(session_id)
-        try:
-            await self._modes.remove(session_id)
-        except Exception:  # noqa: BLE001 - best effort rollback
-            logger.warning(
-                "router abandon failed session=%s", session_id, exc_info=True
-            )
-
-    def _forget_pending(self, session_id: str) -> None:
+        """Forget a created session when it never received its message."""
         for agent_id, entries in list(self._pending_created.items()):
             kept = [entry for entry in entries if entry[0] != session_id]
             if kept:
@@ -503,7 +483,7 @@ class SessionRouter:
             if not (provider.base_url and provider.model and provider.api_key):
                 raise RouteError("路由失败：Provider 的 base_url / model / api_key 未配置")
             view = await RouteView.collect(
-                agent_id, self._catalog, self._modes, self._registry
+                agent_id, self._catalog, self._registry
             )
             self._merge_pending(agent_id, view)
             state = RouteState()
@@ -517,12 +497,7 @@ class SessionRouter:
                 raise RouteError("路由失败：路由 Agent 没有给出去向决定")
             if state.decision == "new":
                 session_id = str(uuid.uuid4())
-                try:
-                    await self._modes.set_mode(session_id, "auto")
-                    self._remember_created(agent_id, session_id)
-                except asyncio.CancelledError:
-                    await self.abandon(session_id)
-                    raise
+                self._remember_created(agent_id, session_id)
                 if request_id in self._cancelled:
                     await self.abandon(session_id)
                     raise asyncio.CancelledError()
@@ -556,8 +531,12 @@ class SessionRouter:
             if view.has_session(session_id):
                 # The transcript is visible now; the catalog row takes over.
                 continue
-            if not view.is_auto(session_id):
-                # Taken over (or never persisted) since creation.
+            if (
+                self._now_ms() - created_ms > PENDING_CREATED_TTL_MS
+                and not view.is_busy(session_id)
+            ):
+                # A first turn that never produced a transcript must not stay
+                # a candidate forever.
                 continue
             view.add_pending(session_id, "新会话", created_ms)
             kept.append((session_id, created_ms))

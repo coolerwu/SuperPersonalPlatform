@@ -93,7 +93,7 @@ describe("Sidebar automatic entry", () => {
     const onSelectAutoEntry = vi.fn();
     render(
       <Sidebar
-        {...makeProps([session({ id: "a", title: "自动会话", mode: "auto" })])}
+        {...makeProps([session({ id: "a", title: "已有会话" })])}
         onSelectAutoEntry={onSelectAutoEntry}
         autoEntryActive
       />,
@@ -105,17 +105,6 @@ describe("Sidebar automatic entry", () => {
     expect(screen.getByRole("button", { name: /新建会话/ })).toBeTruthy();
   });
 
-  it("shows the auto badge only on auto sessions", () => {
-    render(
-      <Sidebar
-        {...makeProps([
-          session({ id: "a", title: "自动会话", mode: "auto" }),
-          session({ id: "m", title: "手动会话", mode: "manual" }),
-        ])}
-      />,
-    );
-    expect(screen.getAllByText("✦ 自动")).toHaveLength(1);
-  });
 });
 
 describe("Sidebar session archive", () => {

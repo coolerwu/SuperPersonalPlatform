@@ -44,8 +44,7 @@ from app.services.knowledge_sync import KnowledgeSyncRuntime
 from app.services.market_data import market_service
 from app.services.mcp_gateway import GatewayASGI, McpGateway
 from app.services.backtest_worker import BacktestWorker, set_active_worker
-from app.services.session_archive import AutoArchiveService
-from app.services.session_modes import SessionModeStore
+from app.services.session_archive import SessionArchiveService
 from app.services.session_tasks import SessionTaskService
 from app.services.skills import seed_default_skills
 from app.services.weixin_runtime import WeixinRuntime
@@ -74,8 +73,6 @@ def create_app(*, start_worker: bool = True) -> FastAPI:
             store = get_settings_store()
             await store.ensure_seeded()
             app.state.settings_store = store
-            session_modes = SessionModeStore()
-            app.state.session_modes = session_modes
             from app.services.mcp_state import get_mcp_state
 
             mcp_state = get_mcp_state()
@@ -166,7 +163,6 @@ def create_app(*, start_worker: bool = True) -> FastAPI:
                 app.state.session_router = SessionRouter(
                     store,
                     app.state.session_catalog,
-                    modes=session_modes,
                     registry=registry,
                 )
                 # Recover interrupted sessions before WeixinRuntime.start()
@@ -179,10 +175,10 @@ def create_app(*, start_worker: bool = True) -> FastAPI:
                 cron = CronRuntime(store=store, registry=registry)
                 app.state.cron = cron
                 await cron.start()
-                archive = AutoArchiveService(
-                    store, app.state.session_catalog, session_modes, registry=registry
+                archive = SessionArchiveService(
+                    store, app.state.session_catalog, registry=registry
                 )
-                app.state.auto_archive = archive
+                app.state.session_archive = archive
                 await archive.start()
                 backtest_worker = BacktestWorker()
                 app.state.backtest_worker = backtest_worker
@@ -215,12 +211,12 @@ def create_app(*, start_worker: bool = True) -> FastAPI:
                             await cron.stop()
                         except Exception:
                             logger.exception("cron shutdown failed")
-                    archive = getattr(app.state, "auto_archive", None)
+                    archive = getattr(app.state, "session_archive", None)
                     if archive is not None:
                         try:
                             await archive.stop()
                         except Exception:
-                            logger.exception("auto session archive shutdown failed")
+                            logger.exception("session auto archive shutdown failed")
                     weixin = getattr(app.state, "weixin", None)
                     if weixin is not None:
                         try:

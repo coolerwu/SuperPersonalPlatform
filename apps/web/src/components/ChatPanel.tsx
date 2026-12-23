@@ -64,6 +64,9 @@ type ChatPanelProps = {
   sending: boolean;
   tracking: boolean;
   pendingSend: boolean;
+  /** Automatic entry: routing runs inside the composer card as its own state. */
+  routing?: boolean;
+  onCancelRouting?: () => void;
   error: string;
   notice: string;
   commandReply: { command: string; text: string } | null;
@@ -102,7 +105,6 @@ type ChatPanelProps = {
   /** Automatic entry: no transcript history, no slash commands, custom hero. */
   autoEntry?: boolean;
   hero?: ReactNode;
-  topBar?: ReactNode;
   viaBanner?: string;
   composerExtras?: ReactNode;
   placeholder?: string;
@@ -118,6 +120,26 @@ type UploadItem = {
 
 
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+function StopButton(props: {
+  onClick?: () => void;
+  label: string;
+  title: string;
+}) {
+  return (
+    <button
+      className="composer-send-button stop"
+      type="button"
+      onClick={props.onClick}
+      aria-label={props.label}
+      title={props.title}
+    >
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
+        <rect x="6" y="6" width="12" height="12" rx="2" />
+      </svg>
+    </button>
+  );
+}
 
 export function ChatPanel(props: ChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -393,6 +415,7 @@ export function ChatPanel(props: ChatPanelProps) {
   const canSubmit =
     props.canSend &&
     !props.pendingSend &&
+    !props.routing &&
     voiceStatus !== "recording" &&
     voiceStatus !== "transcribing" &&
     (props.draft.trim().length > 0 ||
@@ -413,6 +436,7 @@ export function ChatPanel(props: ChatPanelProps) {
   }
 
   async function uploadFiles(files: FileList | null) {
+    if (props.routing) return;
     if (!files || files.length === 0) return;
     setAttachError("");
     for (const original of Array.from(files)) {
@@ -700,7 +724,6 @@ export function ChatPanel(props: ChatPanelProps) {
 
   return (
     <section className={props.autoEntry ? "chat-panel auto-entry-panel" : "chat-panel"}>
-      {props.topBar}
       <div className="message-scroll" ref={scrollRef}>
         <div className="message-flow" ref={contentRef}>
           {props.autoEntry ? (
@@ -821,7 +844,7 @@ export function ChatPanel(props: ChatPanelProps) {
             props.attachments.length > 0 || uploading || attachError ? "has-files" : ""
           } ${voiceStatus === "recording" ? "recording" : ""} ${
             voiceStatus === "transcribing" ? "transcribing" : ""
-          }`}
+          } ${props.routing ? "routing" : ""}`}
           onDrop={handleDrop}
           onDragOver={(event) => event.preventDefault()}
         >
@@ -854,118 +877,25 @@ export function ChatPanel(props: ChatPanelProps) {
               </div>
             </div>
           )}
-          <div className="composer-tools" ref={toolsRef}>
-            <button
-              type="button"
-              className={`composer-plus ${menuOpen ? "active" : ""}`}
-              aria-label="添加附件"
-              aria-haspopup="menu"
-              aria-expanded={menuOpen}
-              title="添加附件"
-              onClick={() => {
-                setCommandMenuDismissed(true);
-                setMenuOpen((current) => !current);
-              }}
-            >
-              <svg
-                viewBox="0 0 24 24"
-                width="16"
-                height="16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                aria-hidden="true"
-              >
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-            </button>
-            {menuOpen && (
-              <div className="composer-menu" role="menu">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    fileInputRef.current?.click();
-                  }}
-                >
-                  <span className="composer-menu-icon" aria-hidden="true">
-                    <svg
-                      viewBox="0 0 24 24"
-                      width="15"
-                      height="15"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.7"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <path d="M21 11.5 12.5 20a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8" />
-                    </svg>
-                  </span>
-                  <span className="composer-menu-text">
-                    <strong>上传附件</strong>
-                    <small>保存到当前 Agent 工作区</small>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={!props.draft}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    props.onDraftChange(props.draftKey, "");
-                  }}
-                >
-                  <span className="composer-menu-icon" aria-hidden="true">
-                    <svg
-                      viewBox="0 0 24 24"
-                      width="15"
-                      height="15"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.7"
-                      strokeLinecap="round"
-                    >
-                      <path d="M6 6l12 12M18 6 6 18" />
-                    </svg>
-                  </span>
-                  <span className="composer-menu-text">
-                    <strong>清空输入</strong>
-                    <small>保留已上传的文件</small>
-                  </span>
-                </button>
-              </div>
-            )}
-            {asrEnabled && (
+          {props.routing ? (
+            <div className="composer-routing-status" role="status">
+              <span className="composer-routing-glyph" aria-hidden="true">
+                ✦
+              </span>
+              <span>正在判断去向…</span>
+            </div>
+          ) : (
+            <div className="composer-tools" ref={toolsRef}>
               <button
                 type="button"
-                className={`composer-voice ${
-                  voiceStatus === "recording" ? "recording" : ""
-                }`}
-                aria-label={
-                  voiceStatus === "recording"
-                    ? "停止录音并转写"
-                    : voiceStatus === "transcribing"
-                      ? "正在转写"
-                      : "语音输入"
-                }
-                title={
-                  voiceStatus === "recording"
-                    ? "停止录音并转写"
-                    : voiceStatus === "transcribing"
-                      ? "正在转写"
-                      : "语音输入"
-                }
-                disabled={
-                  !props.canSend ||
-                  voiceStatus === "starting" ||
-                  voiceStatus === "transcribing"
-                }
+                className={`composer-plus ${menuOpen ? "active" : ""}`}
+                aria-label="添加附件"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                title="添加附件"
                 onClick={() => {
-                  if (voiceStatus === "recording") stopVoiceRecording("draft");
-                  else void startVoiceRecording();
+                  setCommandMenuDismissed(true);
+                  setMenuOpen((current) => !current);
                 }}
               >
                 <svg
@@ -976,16 +906,118 @@ export function ChatPanel(props: ChatPanelProps) {
                   stroke="currentColor"
                   strokeWidth="1.8"
                   strokeLinecap="round"
-                  strokeLinejoin="round"
                   aria-hidden="true"
                 >
-                  <rect x="9" y="3" width="6" height="11" rx="3" />
-                  <path d="M5 11a7 7 0 0 0 14 0" />
-                  <path d="M12 18v3" />
+                  <path d="M12 5v14M5 12h14" />
                 </svg>
               </button>
-            )}
-          </div>
+              {menuOpen && (
+                <div className="composer-menu" role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      fileInputRef.current?.click();
+                    }}
+                  >
+                    <span className="composer-menu-icon" aria-hidden="true">
+                      <svg
+                        viewBox="0 0 24 24"
+                        width="15"
+                        height="15"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.7"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M21 11.5 12.5 20a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8" />
+                      </svg>
+                    </span>
+                    <span className="composer-menu-text">
+                      <strong>上传附件</strong>
+                      <small>保存到当前 Agent 工作区</small>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!props.draft}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      props.onDraftChange(props.draftKey, "");
+                    }}
+                  >
+                    <span className="composer-menu-icon" aria-hidden="true">
+                      <svg
+                        viewBox="0 0 24 24"
+                        width="15"
+                        height="15"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.7"
+                        strokeLinecap="round"
+                      >
+                        <path d="M6 6l12 12M18 6 6 18" />
+                      </svg>
+                    </span>
+                    <span className="composer-menu-text">
+                      <strong>清空输入</strong>
+                      <small>保留已上传的文件</small>
+                    </span>
+                  </button>
+                </div>
+              )}
+              {asrEnabled && (
+                <button
+                  type="button"
+                  className={`composer-voice ${
+                    voiceStatus === "recording" ? "recording" : ""
+                  }`}
+                  aria-label={
+                    voiceStatus === "recording"
+                      ? "停止录音并转写"
+                      : voiceStatus === "transcribing"
+                        ? "正在转写"
+                        : "语音输入"
+                  }
+                  title={
+                    voiceStatus === "recording"
+                      ? "停止录音并转写"
+                      : voiceStatus === "transcribing"
+                        ? "正在转写"
+                        : "语音输入"
+                  }
+                  disabled={
+                    !props.canSend ||
+                    voiceStatus === "starting" ||
+                    voiceStatus === "transcribing"
+                  }
+                  onClick={() => {
+                    if (voiceStatus === "recording") stopVoiceRecording("draft");
+                    else void startVoiceRecording();
+                  }}
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    width="16"
+                    height="16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <rect x="9" y="3" width="6" height="11" rx="3" />
+                    <path d="M5 11a7 7 0 0 0 14 0" />
+                    <path d="M12 18v3" />
+                  </svg>
+                </button>
+              )}
+            </div>
+          )}
           {props.attachments.length > 0 || uploading || attachError ? (
             <div className="composer-files">
               {uploads.map((item) => (
@@ -1078,6 +1110,7 @@ export function ChatPanel(props: ChatPanelProps) {
                   : "给 Agent 发消息…"
             }
             rows={1}
+            readOnly={props.routing}
             disabled={!props.canSend}
           />
           <div className="composer-actions">
@@ -1103,17 +1136,11 @@ export function ChatPanel(props: ChatPanelProps) {
                     <path d="M6 6l12 12M18 6 6 18" />
                   </svg>
                 </button>
-                <button
-                  className="composer-send-button stop"
-                  type="button"
+                <StopButton
                   onClick={() => stopVoiceRecording("draft")}
-                  aria-label="终止录音并转成文字"
+                  label="终止录音并转成文字"
                   title="终止录音并转成文字"
-                >
-                  <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
-                    <rect x="6" y="6" width="12" height="12" rx="2" />
-                  </svg>
-                </button>
+                />
                 <button
                   className="composer-send-button"
                   type="button"
@@ -1160,20 +1187,20 @@ export function ChatPanel(props: ChatPanelProps) {
                   <path d="M22 2 15 22l-4-9-9-4Z" />
                 </svg>
               </button>
+            ) : props.routing ? (
+              <StopButton
+                onClick={props.onCancelRouting}
+                label="取消判断"
+                title="取消判断 · 消息留在输入框"
+              />
             ) : (
               <>
                 {props.tracking && (
-                  <button
-                    className="composer-send-button stop"
-                    type="button"
+                  <StopButton
                     onClick={props.onCancel}
-                    aria-label="停止生成"
+                    label="停止生成"
                     title="停止生成"
-                  >
-                    <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" aria-hidden="true">
-                      <rect x="6" y="6" width="12" height="12" rx="2" />
-                    </svg>
-                  </button>
+                  />
                 )}
                 <button
                   className="composer-send-button"

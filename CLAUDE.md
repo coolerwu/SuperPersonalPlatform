@@ -26,7 +26,7 @@
 
 ### 配置、密钥与数据
 
-- 平台配置在 `data/settings.json`（`runtime`、`knowledge`、`maps`、`asr`、`agents`、`channels`、`channel_conversations`、`mcp_endpoint`）；单文件、单锁、临时文件 + fsync + `os.replace`，写前留 `.bak`；密钥字段只返回 `has_api_key` / `has_password` / `has_credentials`。`runtime.auto_session_archive_days`（默认 14，0 关闭，1–365）控制自动会话归档天数；会话自动/手动模式存 `data/session_modes.json`（只记自动会话，未记录即手动，见 ADR-0011）。`.env` 密钥仅在首次种子时复制到 `settings.json`，之后以文件为准，平台不回写 `.env`；首启后 `.env` 可精简为登录 token 与代理。见 ADR-0005。
+- 平台配置在 `data/settings.json`（`runtime`、`knowledge`、`maps`、`asr`、`agents`、`channels`、`channel_conversations`、`mcp_endpoint`）；单文件、单锁、临时文件 + fsync + `os.replace`，写前留 `.bak`；密钥字段只返回 `has_api_key` / `has_password` / `has_credentials`。`runtime.session_auto_archive_days`（默认 14，0 关闭，1–365）控制会话自动归档天数。`.env` 密钥仅在首次种子时复制到 `settings.json`，之后以文件为准，平台不回写 `.env`；首启后 `.env` 可精简为登录 token 与代理。见 ADR-0005。
 - 新库的 `app.db` 只创建五张表：`cron_jobs`、`channel_inbounds`、`channel_deliveries`、`backtests`、`running_sessions`；从旧版升级的库会保留未使用的旧表。`market.db` 行情缓存不变。
 - `instructions` 通过 SDK `system_prompt={type: preset, preset: claude_code, append: instructions}` 注入；修改 Agent/Provider 后关闭该 Agent 的空闲缓存 client；忙碌会话在下一次 turn 开始时按配置指纹（instructions + provider base_url/model/api_key + access + 知识库工具开关 + 知识库目录绝对路径 + 全局规则/Agent 记忆 mtime/size + 插件状态）检测并重建。
 - Agent 工作区固定 `workspaces/<agent_id>/`；归档保留工作区，彻底删除会删除工作区与 transcript 目录。
@@ -35,7 +35,7 @@
 
 见 `docs/architecture/chat.md`：接口与 SSE 事件、排队/中断/取消、断线续传与探活、附件与产物、命令面板、会话级任务区与会话事件。
 
-- 自动入口是网页默认入口（侧栏顶部固定）：提交先跑进程内路由 Agent（复用当前 Agent 的 Provider/模型，只读工具 `list_sessions`/`read_session_recent`/`search_sessions` 与 `route`，不设超时、可取消、失败不兜底、同 Agent 串行），决定续接自动会话或新开自动会话后再把原文入队并跳转。会话模式存 `data/session_modes.json`（只记自动；新建、旧会话与接管后为手动），会话页可「接管/交还自动」，侧栏自动会话带「✦ 自动」。`AutoArchiveService` 按天把超过 `runtime.auto_session_archive_days` 无新 turn 的自动会话归档（不删除，新 turn 取消归档）。微信、定时与渠道不受影响。
+- 自动入口是网页默认入口（侧栏顶部固定）：提交先跑进程内路由 Agent（复用当前 Agent 的 Provider/模型，只读工具 `list_sessions`/`read_session_recent`/`search_sessions` 与 `route`，不设超时、可取消、失败不兜底、同 Agent 串行），在当前 Agent 所有未归档会话中决定续接哪条或新开，再把原文入队并跳转；没有会话模式（见 ADR-0012）。侧栏「新建会话」免路由直接开一条新会话。`SessionArchiveService` 按天把当前 Agent 所有未归档、非忙碌且超过 `runtime.session_auto_archive_days` 无新 turn 的会话归档（不删除，新 turn 取消归档）。微信、定时与渠道不受影响。
 
 ### 渠道与定时
 
@@ -60,7 +60,7 @@
 
 - 生产：宿主机 systemd 用户服务 + venv + SQLite，单进程 8888；FastAPI 直接托管 `apps/web/dist`。见 ADR-0006。对外 MCP 接入点的公网 HTTPS、证书与路径放行在反代/隧道上完成，反代需转发 `/mcp`、`/.well-known/*`、`/oauth/*`；同意页要在同源浏览器里登录平台，因此该来源还需能访问 SPA 与 `/api/auth/*`。
 - 清理：Claude Code 按其 `cleanupPeriodDays` 清理 transcript；平台把 `runtime.session_retention_days`（默认 0 表示不清理，写成 36500；用户可在设置页改为 1–3650 天）同步到运行时 `claude/settings.json`，不跑扫描或删除任务。该值同时是 Claude Code 的全局清理窗口，正数保留期也作用于归档会话（清理不看归档 tag）。手动删除会话走 SDK `delete_session` 并尽力清理产物（截图、投递、渠道绑定）；渠道绑定指向已删除会话时，下一条入站自动新建会话并清掉旧投递行；`claude/` 下 auto memory 保留。
-- 运行时目录 `~/.super-personal-platform/`：`claude/`（含 `skills/`、`plugins/`、`settings.json`、`CLAUDE.md`）、`workspaces/<agent>/`（含 Agent 记忆 `CLAUDE.md`）、`knowledge/`、`tmp/`、`data/{settings.json, app.db, market.db, knowledge_sync_state.json, knowledge_deck.json, mcp_auth.json, session_modes.json, trade-journal.jsonl, allocation.json, allocation-ledger.jsonl, browser_state.json, backtests/}`、`.env`。
+- 运行时目录 `~/.super-personal-platform/`：`claude/`（含 `skills/`、`plugins/`、`settings.json`、`CLAUDE.md`）、`workspaces/<agent>/`（含 Agent 记忆 `CLAUDE.md`）、`knowledge/`、`tmp/`、`data/{settings.json, app.db, market.db, knowledge_sync_state.json, knowledge_deck.json, mcp_auth.json, trade-journal.jsonl, allocation.json, allocation-ledger.jsonl, browser_state.json, backtests/}`、`.env`。
 
 ## 运行约定
 

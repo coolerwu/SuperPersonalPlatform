@@ -1,16 +1,21 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { ChatPanel } from "./ChatPanel";
 
-const mocks = vi.hoisted(() => ({
-  async getAsrConfig() {
-    return { enabled: false, has_api_key: false };
-  },
-  async transcribeAudio() {
-    return { text: "" };
-  },
-}));
+const mocks = vi.hoisted(() => {
+  const state = { asrEnabled: false };
+  return {
+    state,
+    async getAsrConfig() {
+      return { enabled: state.asrEnabled, has_api_key: false };
+    },
+    async transcribeAudio() {
+      return { text: "" };
+    },
+    uploadAttachment: vi.fn(),
+  };
+});
 
 vi.mock("../api", () => ({
   api: mocks,
@@ -80,15 +85,52 @@ describe("ChatPanel auto entry mode", () => {
         {...baseProps()}
         autoEntry
         hero={<div>问我就行</div>}
-        composerExtras={<div>正在判断去向…</div>}
+        composerExtras={<div>路由失败</div>}
         placeholder="直接问，自动归到相关会话或新开一条…"
       />,
     );
     expect(screen.getByText("问我就行")).toBeTruthy();
-    expect(screen.getByText("正在判断去向…")).toBeTruthy();
+    expect(screen.getByText("路由失败")).toBeTruthy();
     expect(
       screen.getByPlaceholderText("直接问，自动归到相关会话或新开一条…"),
     ).toBeTruthy();
+  });
+
+  it("shows routing as a state of the composer card itself", async () => {
+    mocks.state.asrEnabled = true;
+    const idle = render(<ChatPanel {...baseProps()} autoEntry draft="帮我看看回测" />);
+    await screen.findByLabelText("语音输入");
+    idle.unmount();
+
+    const onCancelRouting = vi.fn();
+    const { container } = render(
+      <ChatPanel
+        {...baseProps()}
+        autoEntry
+        draft="帮我看看回测"
+        routing
+        onCancelRouting={onCancelRouting}
+      />,
+    );
+    const card = container.querySelector(".composer-card") as HTMLElement;
+    expect(card.classList.contains("routing")).toBe(true);
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("正在判断去向…");
+    expect(card.contains(status)).toBe(true);
+    expect(container.querySelector(".auto-entry-route-status")).toBeNull();
+    const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+    expect(textarea.readOnly).toBe(true);
+    expect(textarea.value).toBe("帮我看看回测");
+    expect(screen.queryByLabelText("添加附件")).toBeNull();
+    expect(screen.queryByLabelText("语音输入")).toBeNull();
+    expect(screen.queryByRole("button", { name: "发送" })).toBeNull();
+    fireEvent.drop(card, {
+      dataTransfer: { files: [new File(["x"], "a.txt")] },
+    });
+    expect(mocks.uploadAttachment).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "取消判断" }));
+    expect(onCancelRouting).toHaveBeenCalledTimes(1);
+    mocks.state.asrEnabled = false;
   });
 
   it("never opens the slash command palette in the auto entry", () => {
@@ -104,16 +146,14 @@ describe("ChatPanel auto entry mode", () => {
   });
 });
 
-describe("ChatPanel session mode affordances", () => {
-  it("renders the mode bar and the automatic-entry banner", () => {
+describe("ChatPanel automatic-entry banner", () => {
+  it("renders the automatic-entry source banner", () => {
     render(
       <ChatPanel
         {...baseProps()}
-        topBar={<button type="button">接管</button>}
         viaBanner="来自自动入口 · 已归入本会话"
       />,
     );
-    expect(screen.getByRole("button", { name: "接管" })).toBeTruthy();
     expect(screen.getByText("来自自动入口 · 已归入本会话")).toBeTruthy();
   });
 });

@@ -41,20 +41,6 @@ def _reset_settings_store():
 
 
 @pytest.fixture(autouse=True)
-def _reset_session_modes():
-    """Keep the auto/manual mode file and singleton from leaking between tests."""
-    from app.config import settings as app_settings
-    from app.services import session_modes
-
-    path = app_settings.app_data_dir / "session_modes.json"
-    session_modes.reset_session_modes()
-    path.unlink(missing_ok=True)
-    yield
-    session_modes.reset_session_modes()
-    path.unlink(missing_ok=True)
-
-
-@pytest.fixture(autouse=True)
 def _reset_mcp_endpoint_limits():
     """Reset OAuth codes, throttles and the gateway request counter."""
     from app.services import mcp_gateway, mcp_oauth

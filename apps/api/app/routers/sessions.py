@@ -10,13 +10,11 @@ from fastapi.responses import StreamingResponse
 from app.auth import require_auth
 from app.schemas import (
     SessionArchiveIn,
-    SessionModeIn,
     SessionSummaryOut,
     SessionTasksOut,
     TranscriptMessageOut,
 )
-from app.services.identifiers import is_canonical_uuid, valid_agent_id
-from app.services.session_modes import session_modes_for
+from app.services.identifiers import is_canonical_uuid
 
 logger = logging.getLogger(__name__)
 
@@ -48,12 +46,10 @@ async def list_sessions(agent_id: str, request: Request) -> list[SessionSummaryO
     catalog = _catalog(request)
     registry = getattr(request.app.state, "registry", None)
     rows = await catalog.list_sessions(agent_id)
-    auto_ids = await session_modes_for(request).auto_ids()
     return [
         SessionSummaryOut(
             **row,
             busy=bool(registry and registry.is_busy(row["id"])),
-            mode="auto" if row["id"] in auto_ids else "manual",
         )
         for row in rows
     ]
@@ -270,12 +266,6 @@ async def delete_session(session_id: str, agent_id: str, request: Request) -> di
                 )
         if registry is not None:
             await registry.close_session(session_id)
-        try:
-            await session_modes_for(request).remove(session_id)
-        except Exception:
-            logger.warning(
-                "session mode cleanup failed session=%s", session_id, exc_info=True
-            )
     finally:
         # Keep the delete marker until the cached client is released, so a
         # submit cannot slip in between the unlink and close_session.
@@ -284,31 +274,6 @@ async def delete_session(session_id: str, agent_id: str, request: Request) -> di
             if finish is not None:
                 finish(session_id)
     return {"deleted": True}
-
-
-@router.post("/sessions/{session_id}/mode")
-async def set_session_mode(
-    session_id: str,
-    payload: SessionModeIn,
-    request: Request,
-    agent_id: str,
-) -> dict[str, str]:
-    """接管 (auto -> manual) or 交还自动 (manual -> auto)."""
-    catalog = _catalog(request)
-    if not valid_agent_id(agent_id) or not is_canonical_uuid(session_id):
-        raise HTTPException(status_code=404, detail="session not found")
-    # A session freshly created from 「新建会话」 has no transcript until its
-    # first turn, so its owner cannot be checked yet; allow the mode change as
-    # long as no other Agent holds the id.
-    if not catalog.owns(agent_id, session_id) and await catalog.exists_anywhere(
-        session_id
-    ):
-        raise HTTPException(status_code=404, detail="session not found")
-    try:
-        await session_modes_for(request).set_mode(session_id, payload.mode)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="invalid session id") from exc
-    return {"mode": payload.mode}
 
 
 @router.post("/sessions/{session_id}/archive")

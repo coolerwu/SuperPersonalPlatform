@@ -1,12 +1,11 @@
-"""Automatic archiving for idle auto sessions.
+"""Automatic archiving for idle sessions.
 
-Auto sessions with no new turn for the configured number of days move into the
-sidebar's archived group through the existing archive tag path. Nothing is
-deleted here: transcript removal stays with Claude Code's cleanup period
-(``session_retention_days``). Manual sessions (and sessions taken over from
-auto) never take part. A session's last activity is its transcript's
-last-modified time, which only a new turn (or transcript write) advances —
-opening a session to read does not.
+Every unarchived session with no new turn for the configured number of days
+moves into the sidebar's archived group through the existing archive tag path.
+Nothing is deleted here: transcript removal stays with Claude Code's cleanup
+period (``session_retention_days``). A session's last activity is the
+timestamp of its latest main-chain user/assistant transcript row; renaming,
+tagging or opening a session does not count.
 """
 
 from __future__ import annotations
@@ -22,12 +21,11 @@ DEFAULT_INTERVAL_SECONDS = 24 * 60 * 60
 _MS_PER_DAY = 24 * 60 * 60 * 1000
 
 
-class AutoArchiveService:
+class SessionArchiveService:
     def __init__(
         self,
         store: Any,
         catalog: Any,
-        modes: Any,
         *,
         registry: Any | None = None,
         interval_seconds: float = DEFAULT_INTERVAL_SECONDS,
@@ -35,7 +33,6 @@ class AutoArchiveService:
     ) -> None:
         self._store = store
         self._catalog = catalog
-        self._modes = modes
         self._registry = registry
         self._interval = max(1.0, float(interval_seconds))
         self._clock = clock or (lambda: datetime.now(timezone.utc))
@@ -44,7 +41,7 @@ class AutoArchiveService:
     async def start(self) -> None:
         if self._task is not None and not self._task.done():
             return
-        self._task = asyncio.create_task(self._loop(), name="auto-session-archive")
+        self._task = asyncio.create_task(self._loop(), name="session-auto-archive")
 
     async def stop(self) -> None:
         task = self._task
@@ -57,7 +54,7 @@ class AutoArchiveService:
         except asyncio.CancelledError:
             pass
         except Exception:  # noqa: BLE001 - shutdown must not raise
-            logger.exception("auto session archive shutdown failed")
+            logger.exception("session auto archive shutdown failed")
 
     async def _loop(self) -> None:
         while True:
@@ -66,7 +63,7 @@ class AutoArchiveService:
             except asyncio.CancelledError:
                 raise
             except Exception:  # noqa: BLE001 - keep the daily loop alive
-                logger.exception("auto session archive sweep failed")
+                logger.exception("session auto archive sweep failed")
             await asyncio.sleep(self._interval)
 
     async def _activity_ms(self, row: dict[str, Any], agent_id: str) -> int:
@@ -87,9 +84,9 @@ class AutoArchiveService:
         return int(row.get("last_modified") or 0)
 
     async def run_once(self, *, now: datetime | None = None) -> list[str]:
-        """Archive one sweep's worth of idle auto sessions; returns their ids."""
+        """Archive one sweep's worth of idle sessions; returns their ids."""
         settings = await self._store.get()
-        days = int(settings.runtime.auto_session_archive_days)
+        days = int(settings.runtime.session_auto_archive_days)
         if days <= 0:
             return []
         moment = now or self._clock()
@@ -97,9 +94,6 @@ class AutoArchiveService:
             moment = moment.replace(tzinfo=timezone.utc)
         now_ms = int(moment.timestamp() * 1000)
         cutoff_ms = days * _MS_PER_DAY
-        auto_ids = await self._modes.auto_ids()
-        if not auto_ids:
-            return []
         archived: list[str] = []
         for agent in settings.agents:
             try:
@@ -110,8 +104,6 @@ class AutoArchiveService:
             for row in rows:
                 session_id = str(row.get("id") or "")
                 if not session_id or row.get("archived"):
-                    continue
-                if session_id not in auto_ids:
                     continue
                 activity_ms = await self._activity_ms(row, agent.id)
                 if activity_ms <= 0:
@@ -135,7 +127,7 @@ class AutoArchiveService:
                     continue
                 archived.append(session_id)
                 logger.info(
-                    "auto-archived idle auto session agent=%s session=%s days=%d",
+                    "auto-archived idle session agent=%s session=%s days=%d",
                     agent.id,
                     session_id,
                     days,

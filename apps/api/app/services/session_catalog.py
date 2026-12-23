@@ -330,17 +330,6 @@ class SessionCatalog:
         path = transcript_path(session_id, agent_id, home=self._home)
         return _last_turn_timestamp_ms(path)
 
-    async def exists_anywhere(self, session_id: str) -> bool:
-        """Whether any configured Agent holds this session's transcript."""
-        if not is_canonical_uuid(session_id):
-            return False
-        settings = await self._store.get()
-        return any(
-            transcript_path(session_id, agent.id, home=self._home).is_file()
-            for agent in settings.agents
-            if valid_agent_id(agent.id)
-        )
-
     async def subagents(
         self, session_id: str, agent_id: str
     ) -> list[dict[str, Any]] | None:

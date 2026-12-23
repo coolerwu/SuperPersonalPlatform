@@ -399,10 +399,6 @@ export default function App() {
   const autoEntryAbortRef = useRef<AbortController | null>(null);
   const autoEntryPickingRef = useRef(false);
   const viaBannerTimerRef = useRef<number | null>(null);
-  // Auto sessions created here or switched to auto before their transcript is
-  // listed; keeps the sidebar badge and mode bar from briefly showing 手动.
-  const optimisticAutoRef = useRef<Set<string>>(new Set());
-  const [, setModeRevision] = useState(0);
   const cancelQueuedRef = useRef(cancelQueued);
   cancelQueuedRef.current = cancelQueued;
   const cancelQueuedMessage = useCallback((messageId: string) => {
@@ -934,9 +930,6 @@ export default function App() {
 
   /** Keep a freshly created session in the sidebar until its transcript lands. */
   function mergeLiveSession(list: SessionSummary[]): SessionSummary[] {
-    for (const id of Array.from(optimisticAutoRef.current)) {
-      if (list.some((item) => item.id === id)) optimisticAutoRef.current.delete(id);
-    }
     const current = sessionIdRef.current;
     if (!current) return list;
     if (list.some((item) => item.id === current)) return list;
@@ -950,7 +943,6 @@ export default function App() {
       channel_name: null,
       busy: true,
       archived: false,
-      mode: optimisticAutoRef.current.has(current) ? "auto" : "manual",
     };
     return [{ ...placeholder, busy: true }, ...list];
   }
@@ -1136,7 +1128,6 @@ export default function App() {
       setDraftFor(sendKey, "");
       clearAttachmentsFor(sendKey);
       clearQuoteFor(sendKey);
-      if (response.created) optimisticAutoRef.current.add(response.session_id);
       clearLiveNotice(response.session_id);
       optimisticUser(
         response.session_id,
@@ -1218,7 +1209,7 @@ export default function App() {
     const files = attachmentsByKey[key] ?? [];
     if (!text && files.length === 0) return;
     const content = composeAutoEntryContent(text, files);
-    const markAuto = destination === null;
+    const newSession = destination === null;
     const targetSessionId = destination ?? newSessionId();
     autoEntryPickingRef.current = true;
     setAutoEntryError("");
@@ -1228,12 +1219,10 @@ export default function App() {
         agent_id: forAgent,
         session_id: targetSessionId,
         content,
-        mark_auto: markAuto,
       });
       setDraftFor(key, "");
       clearAttachmentsFor(key);
       clearQuoteFor(key);
-      if (markAuto) optimisticAutoRef.current.add(response.session_id);
       clearLiveNotice(response.session_id);
       optimisticUser(
         response.session_id,
@@ -1245,39 +1234,12 @@ export default function App() {
         forAgent,
         response.session_id,
         response.turn_id,
-        markAuto ? "created" : "joined",
+        newSession ? "created" : "joined",
       );
     } catch (exc) {
       setAutoEntryError(describeApiError(exc));
     } finally {
       autoEntryPickingRef.current = false;
-    }
-  }
-
-  async function toggleSessionMode(id: string) {
-    const owner = sessionAgentRef.current[id] ?? agentIdRef.current ?? agentId;
-    const known = sessionsRef.current.find((item) => item.id === id);
-    const currentMode =
-      known?.mode ?? (optimisticAutoRef.current.has(id) ? "auto" : "manual");
-    const next = currentMode === "auto" ? "manual" : "auto";
-    try {
-      await api.setSessionMode(id, owner, next);
-      if (next === "auto") optimisticAutoRef.current.add(id);
-      else optimisticAutoRef.current.delete(id);
-      if (known) {
-        applySessions(
-          sessionsRef.current.map((item) =>
-            item.id === id ? { ...item, mode: next } : item,
-          ),
-        );
-      } else {
-        // A fresh manual session with no transcript yet is not in the sidebar
-        // list; remember the choice until its first turn lists it.
-        setModeRevision((revision) => revision + 1);
-      }
-      void refreshSessions();
-    } catch (exc) {
-      setAgentError(describeApiError(exc), owner);
     }
   }
 
@@ -3059,13 +3021,10 @@ export default function App() {
   }
 
   const autoEntryMode = !sessionId;
-  const sessionMode =
-    currentSession?.mode ??
-    (optimisticAutoRef.current.has(sessionId) ? "auto" : "manual");
   const viaBannerText =
     viaBanner && viaBanner.sessionId === sessionId
       ? viaBanner.kind === "created"
-        ? "来自自动入口 · 已新建自动会话"
+        ? "来自自动入口 · 已新建会话"
         : "来自自动入口 · 已归入本会话"
       : "";
 
@@ -3074,26 +3033,13 @@ export default function App() {
       <span className="auto-entry-kicker">✦ 自动入口</span>
       <h1>问我就行</h1>
       <p>
-        在自动入口问一句，自动归到相关的自动会话或新开一条。发送后跳进那个会话，之后就在里面接着问，不再经过路由。
+        在自动入口问一句，自动归到相关的会话或新开一条。发送后跳进那个会话，之后就在里面接着问，不再经过路由。
       </p>
     </div>
   );
 
   const autoEntryExtras = (
     <>
-      {autoEntryRouting && (
-        <div className="auto-entry-route-status" role="status">
-          <span className="auto-entry-route-dot" aria-hidden="true" />
-          <span>正在判断去向…</span>
-          <button
-            type="button"
-            className="auto-entry-cancel-route"
-            onClick={cancelAutoEntryRouting}
-          >
-            取消
-          </button>
-        </div>
-      )}
       {autoEntryError && (
         <div className="auto-entry-route-error" role="alert">
           <div className="auto-entry-route-error-title">⚠ {autoEntryError}</div>
@@ -3124,8 +3070,7 @@ export default function App() {
                 type="button"
                 onClick={() => void pickAutoEntryDestination(null)}
               >
-                <span>＋ 新开自动会话</span>
-                <span className="auto-entry-picker-tag">新会话 · 自动</span>
+                <span>＋ 新开会话</span>
               </button>
               {sessions
                 .filter((item) => !item.archived)
@@ -3136,9 +3081,6 @@ export default function App() {
                     onClick={() => void pickAutoEntryDestination(item.id)}
                   >
                     <span>{item.title || "新会话"}</span>
-                    <span className="auto-entry-picker-tag">
-                      {item.mode === "auto" ? "✦ 自动" : "手动"}
-                    </span>
                   </button>
                 ))}
             </div>
@@ -3147,34 +3089,6 @@ export default function App() {
       )}
     </>
   );
-
-  const sessionTopBar = sessionId ? (
-    <div className="session-mode-bar">
-      <span
-        className={`session-mode-chip ${sessionMode === "auto" ? "auto" : "manual"}`}
-        title={
-          sessionMode === "auto"
-            ? "自动入口的新问题可以续接到这条会话；你在这里直接发言不经过路由"
-            : "手动会话：不在自动路由的候选里"
-        }
-      >
-        <span className="session-mode-dot" aria-hidden="true" />
-        {sessionMode === "auto" ? "自动维护中" : "手动会话"}
-      </span>
-      <button
-        type="button"
-        className="session-mode-toggle"
-        onClick={() => void toggleSessionMode(sessionId)}
-        title={
-          sessionMode === "auto"
-            ? "接管后不再被自动路由投递"
-            : "交还后回到自动路由候选"
-        }
-      >
-        {sessionMode === "auto" ? "接管" : "交还自动"}
-      </button>
-    </div>
-  ) : null;
 
   if (!auth) {
     return <Login onLogin={() => void bootstrap()} notice={loginNotice} />;
@@ -3369,7 +3283,9 @@ export default function App() {
               frozen={live.frozen}
               sending={autoEntryMode ? false : chatSending}
               tracking={autoEntryMode ? false : tracking}
-              pendingSend={autoEntryMode ? autoEntryRouting : pendingHere}
+              pendingSend={autoEntryMode ? false : pendingHere}
+              routing={autoEntryMode && autoEntryRouting}
+              onCancelRouting={cancelAutoEntryRouting}
               error={autoEntryMode ? "" : error}
               notice={autoEntryMode ? "" : live.notice}
               commandReply={autoEntryMode ? null : visibleCommandReply}
@@ -3403,7 +3319,6 @@ export default function App() {
               draftKey={activeKey}
               autoEntry={autoEntryMode}
               hero={autoEntryMode ? autoEntryHero : undefined}
-              topBar={sessionTopBar}
               viaBanner={viaBannerText}
               composerExtras={autoEntryMode ? autoEntryExtras : undefined}
               placeholder={

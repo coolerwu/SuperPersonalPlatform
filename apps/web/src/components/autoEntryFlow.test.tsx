@@ -38,20 +38,11 @@ const api = vi.hoisted(() => ({
     agent_id: string;
     session_id: string;
     content: string;
-    mark_auto?: boolean;
   }) => ({
     session_id: input.session_id,
     turn_id: "turn-explicit",
     accepted: true,
   })),
-  setSessionMode: vi.fn(
-    async (sessionId: string, _agentId: string, mode: "auto" | "manual") => {
-      state.sessions = state.sessions.map((item) =>
-        item.id === sessionId ? { ...item, mode } : item,
-      );
-      return { mode };
-    },
-  ),
   renameSession: vi.fn(async () => ({ ok: true })),
   setSessionArchived: vi.fn(async () => ({ ok: true })),
   deleteSession: vi.fn(async () => ({ deleted: true })),
@@ -99,13 +90,12 @@ class EventSourceStub {
 function session(overrides: Partial<SessionSummary> = {}): SessionSummary {
   return {
     id: S1,
-    title: "自动会话一",
+    title: "已有会话一",
     last_modified: 1000,
     channel_type: null,
     channel_name: null,
     busy: false,
     archived: false,
-    mode: "auto",
     ...overrides,
   };
 }
@@ -126,7 +116,6 @@ beforeEach(() => {
     };
   });
   api.sendMessage.mockClear();
-  api.setSessionMode.mockClear();
   api.cancelAutoMessage.mockClear();
   vi.stubGlobal("EventSource", EventSourceStub);
 });
@@ -151,19 +140,23 @@ describe("auto entry flow", () => {
     const input = await openAutoEntry();
     fireEvent.change(input, { target: { value: "帮我看看回测" } });
     fireEvent.click(screen.getByLabelText("发送"));
-    await screen.findByText("正在判断去向…");
+    const status = await screen.findByText("正在判断去向…");
+    expect(status.closest(".composer-card")).not.toBeNull();
+    expect(document.querySelector(".auto-entry-route-status")).toBeNull();
     expect(api.sendAutoMessage).toHaveBeenCalledTimes(1);
     const requestId = api.sendAutoMessage.mock.calls[0][0].request_id as string;
-    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消判断" }));
     await waitFor(() =>
       expect(api.cancelAutoMessage).toHaveBeenCalledWith(requestId),
     );
     expect(screen.queryByText("正在判断去向…")).toBeNull();
-    expect(
-      (screen.getByPlaceholderText(
+    expect(screen.getByRole("button", { name: "发送" })).toBeTruthy();
+    const draftValue = (
+      screen.getByPlaceholderText(
         "直接问，自动归到相关会话或新开一条…",
-      ) as HTMLTextAreaElement).value,
-    ).toBe("帮我看看回测");
+      ) as HTMLTextAreaElement
+    ).value;
+    expect(draftValue).toBe("帮我看看回测");
     // A late decision after cancel must be ignored.
     pending.resolve?.({
       session_id: NEW_SID,
@@ -171,7 +164,7 @@ describe("auto entry flow", () => {
       accepted: true,
       created: true,
     });
-    expect(screen.queryByText("来自自动入口 · 已新建自动会话")).toBeNull();
+    expect(screen.queryByText("来自自动入口 · 已新建会话")).toBeNull();
   });
 
 
@@ -179,7 +172,7 @@ describe("auto entry flow", () => {
     const input = await openAutoEntry();
     fireEvent.change(input, { target: { value: "/compact 看看" } });
     fireEvent.click(screen.getByLabelText("发送"));
-    await screen.findByText("来自自动入口 · 已新建自动会话");
+    await screen.findByText("来自自动入口 · 已新建会话");
     expect(api.sendAutoMessage.mock.calls[0][0]).toMatchObject({
       content: "/compact 看看",
       route_text: "/compact 看看",
@@ -187,19 +180,18 @@ describe("auto entry flow", () => {
     expect(api.runChatCommand).not.toHaveBeenCalled();
   });
 
-  it("jumps to a newly created auto session with the source banner and auto badge", async () => {
+  it("jumps to a newly created session with the source banner", async () => {
     const input = await openAutoEntry();
     fireEvent.change(input, { target: { value: "新话题" } });
     fireEvent.click(screen.getByLabelText("发送"));
-    await screen.findByText("来自自动入口 · 已新建自动会话");
+    await screen.findByText("来自自动入口 · 已新建会话");
     expect(api.sendAutoMessage.mock.calls[0][0]).toMatchObject({
       agent_id: "default",
       content: "新话题",
       route_text: "新话题",
     });
-    expect(screen.getByText("自动维护中")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "接管" })).toBeTruthy();
-    expect(screen.getAllByText("✦ 自动").length).toBeGreaterThan(0);
+    expect(screen.queryByText("自动维护中")).toBeNull();
+    expect(screen.queryByRole("button", { name: "接管" })).toBeNull();
   });
 
   it("shows the failure block without fallback and lets the user pick a destination", async () => {
@@ -221,16 +213,38 @@ describe("auto entry flow", () => {
     fireEvent.click(
       screen.getByRole("button", { name: /改到指定会话 \/ 新开会话/ }),
     );
-    expect(screen.getByRole("button", { name: /新开自动会话/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /自动会话一/ }));
+    expect(screen.getByRole("button", { name: /＋ 新开会话/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /已有会话一/ }));
     await waitFor(() => expect(api.sendMessage).toHaveBeenCalledTimes(1));
-    expect(api.sendMessage.mock.calls[0][0]).toMatchObject({
+    expect(api.sendMessage.mock.calls[0][0]).toEqual({
       agent_id: "default",
       session_id: S1,
       content: "手动过去",
-      mark_auto: false,
     });
     await screen.findByText("来自自动入口 · 已归入本会话");
+  });
+
+  it("creates a fresh session when picking 新开会话", async () => {
+    state.autoSend = async () => {
+      throw new Error("路由失败：模型不可用");
+    };
+    const input = await openAutoEntry();
+    fireEvent.change(input, { target: { value: "另起一条" } });
+    fireEvent.click(screen.getByLabelText("发送"));
+    await screen.findByText(/路由失败：模型不可用/);
+    fireEvent.click(
+      screen.getByRole("button", { name: /改到指定会话 \/ 新开会话/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /＋ 新开会话/ }));
+    await waitFor(() => expect(api.sendMessage).toHaveBeenCalledTimes(1));
+    const sent = api.sendMessage.mock.calls[0][0] as {
+      agent_id: string;
+      session_id: string;
+      content: string;
+    };
+    expect(sent.session_id).not.toBe(S1);
+    expect(sent.content).toBe("另起一条");
+    await screen.findByText("来自自动入口 · 已新建会话");
   });
 
 
@@ -251,24 +265,11 @@ describe("auto entry flow", () => {
     fireEvent.click(screen.getByLabelText("发送"));
     await screen.findByText(/路由失败：暂时不可用/);
     fireEvent.click(screen.getByRole("button", { name: "重试路由" }));
-    await screen.findByText("来自自动入口 · 已新建自动会话");
+    await screen.findByText("来自自动入口 · 已新建会话");
     expect(api.sendAutoMessage).toHaveBeenCalledTimes(2);
     expect(api.sendAutoMessage.mock.calls[1][0]).toMatchObject({
       content: "再试一次",
       route_text: "再试一次",
     });
-  });
-
-  it("takeover switches an auto session to manual via the mode bar", async () => {
-    render(<App />);
-    const row = await screen.findByText("自动会话一");
-    fireEvent.click(row);
-    await screen.findByText("自动维护中");
-    fireEvent.click(screen.getByRole("button", { name: "接管" }));
-    await waitFor(() =>
-      expect(api.setSessionMode).toHaveBeenCalledWith(S1, "default", "manual"),
-    );
-    await screen.findByText("手动会话");
-    expect(screen.getByRole("button", { name: "交还自动" })).toBeTruthy();
   });
 });

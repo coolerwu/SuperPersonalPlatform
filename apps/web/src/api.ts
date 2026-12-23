@@ -282,11 +282,6 @@ export const api = {
       `/api/sessions/${encodeURIComponent(sessionId)}/archive?agent_id=${encodeURIComponent(agentId)}`,
       { method: "POST", body: JSON.stringify({ archived }) },
     ),
-  setSessionMode: (sessionId: string, agentId: string, mode: "auto" | "manual") =>
-    request<{ mode: "auto" | "manual" }>(
-      `/api/sessions/${encodeURIComponent(sessionId)}/mode?agent_id=${encodeURIComponent(agentId)}`,
-      { method: "POST", body: JSON.stringify({ mode }) },
-    ),
   deleteSession: (sessionId: string, agentId: string) =>
     request<{ deleted: boolean }>(
       `/api/sessions/${encodeURIComponent(sessionId)}?agent_id=${encodeURIComponent(agentId)}`,
@@ -382,7 +377,6 @@ export const api = {
     agent_id: string;
     session_id: string;
     content: string;
-    mark_auto?: boolean;
   }) =>
     request<{ session_id: string; turn_id: string; accepted: boolean }>("/api/chat/messages", {
       method: "POST",
@@ -428,7 +422,7 @@ export const api = {
   getSettings: () => request<AppSettings>("/api/settings"),
   updateSettings: (payload: {
     session_retention_days: number;
-    auto_session_archive_days?: number;
+    session_auto_archive_days?: number;
   }) =>
     request<AppSettings>("/api/settings", {
       method: "PUT",

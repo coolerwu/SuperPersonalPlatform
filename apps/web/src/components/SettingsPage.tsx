@@ -114,8 +114,8 @@ export function SettingsPage(props: SettingsPageProps) {
       .then((next) => {
         if (!active) return;
         setRetentionDays(next.session_retention_days);
-        if (typeof next.auto_session_archive_days === "number") {
-          setAutoArchiveDays(next.auto_session_archive_days);
+        if (typeof next.session_auto_archive_days === "number") {
+          setAutoArchiveDays(next.session_auto_archive_days);
         }
       })
       .catch((exc) => {
@@ -138,17 +138,17 @@ export function SettingsPage(props: SettingsPageProps) {
           0,
           Math.min(3650, Math.round(retentionDays || 0)),
         ),
-        auto_session_archive_days: Math.max(
+        session_auto_archive_days: Math.max(
           0,
           Math.min(365, Math.round(autoArchiveDays || 0)),
         ),
       });
       setRetentionDays(next.session_retention_days);
-      if (typeof next.auto_session_archive_days === "number") {
-        setAutoArchiveDays(next.auto_session_archive_days);
+      if (typeof next.session_auto_archive_days === "number") {
+        setAutoArchiveDays(next.session_auto_archive_days);
       }
       setRetentionNotice(
-        "已保存：保留期设置交给 Claude Code 清理；自动会话归档天数由平台按天检查。",
+        "已保存：保留期设置交给 Claude Code 清理；会话自动归档天数由平台按天检查。",
       );
     } catch (exc) {
       setRetentionError(errorText(exc));
@@ -482,10 +482,10 @@ export function SettingsPage(props: SettingsPageProps) {
                 }
               />
               <p className="hint">
-                自动会话多久没有新消息就自动归档（不删除，收进「已归档」）：默认 14 天，可设
-                1–365 天，设为 0 关闭。只影响自动会话及其最后一条消息的时间；手动会话和接管过的会话不参与。
+                所有会话多久没有新消息就自动归档（不删除，收进「已归档」）：默认 14 天，可设
+                1–365 天，设为 0 关闭。只算新 turn 活动（打开、重命名不算），忙碌会话会跳过。
               </p>
-              <label className="field-label" htmlFor="auto-archive-days">自动会话归档天数</label>
+              <label className="field-label" htmlFor="auto-archive-days">会话自动归档天数</label>
               <input
                 id="auto-archive-days"
                 type="number"

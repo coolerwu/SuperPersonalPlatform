@@ -8,14 +8,14 @@ from app.services.claude_settings import CLEANUP_DISABLED_DAYS, settings_path
 def test_settings_api_default_and_update(client) -> None:
     assert client.get("/api/settings").json() == {
         "session_retention_days": 0,
-        "auto_session_archive_days": 14,
+        "session_auto_archive_days": 14,
     }
     client.put("/api/settings", json={"session_retention_days": 30})
 
     body = client.get("/api/settings").json()
     assert body == {
         "session_retention_days": 30,
-        "auto_session_archive_days": 14,
+        "session_auto_archive_days": 14,
     }
 
     response = client.put("/api/settings", json={"session_retention_days": 7})
@@ -35,40 +35,40 @@ def test_settings_api_default_and_update(client) -> None:
     client.put("/api/settings", json={"session_retention_days": 30})
 
 
-def test_auto_archive_days_roundtrip_and_bounds(client) -> None:
+def test_session_auto_archive_days_roundtrip_and_bounds(client) -> None:
     response = client.put(
         "/api/settings",
-        json={"session_retention_days": 30, "auto_session_archive_days": 3},
+        json={"session_retention_days": 30, "session_auto_archive_days": 3},
     )
     assert response.status_code == 200
-    assert response.json()["auto_session_archive_days"] == 3
-    assert client.get("/api/settings").json()["auto_session_archive_days"] == 3
+    assert response.json()["session_auto_archive_days"] == 3
+    assert client.get("/api/settings").json()["session_auto_archive_days"] == 3
 
     # 0 turns automatic archiving off; out-of-range values are rejected.
     response = client.put(
         "/api/settings",
-        json={"session_retention_days": 30, "auto_session_archive_days": 0},
+        json={"session_retention_days": 30, "session_auto_archive_days": 0},
     )
     assert response.status_code == 200
-    assert response.json()["auto_session_archive_days"] == 0
+    assert response.json()["session_auto_archive_days"] == 0
     assert (
         client.put(
             "/api/settings",
-            json={"session_retention_days": 30, "auto_session_archive_days": 366},
+            json={"session_retention_days": 30, "session_auto_archive_days": 366},
         ).status_code
         == 422
     )
     # Sending only the retention keeps the archive threshold untouched.
     client.put(
         "/api/settings",
-        json={"session_retention_days": 30, "auto_session_archive_days": 21},
+        json={"session_retention_days": 30, "session_auto_archive_days": 21},
     )
     client.put("/api/settings", json={"session_retention_days": 30})
-    assert client.get("/api/settings").json()["auto_session_archive_days"] == 21
+    assert client.get("/api/settings").json()["session_auto_archive_days"] == 21
 
     client.put(
         "/api/settings",
-        json={"session_retention_days": 30, "auto_session_archive_days": 14},
+        json={"session_retention_days": 30, "session_auto_archive_days": 14},
     )
 
 

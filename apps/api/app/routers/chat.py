@@ -17,7 +17,6 @@ from app.schemas import (
 from app.services import commands, turn_intake
 from app.services.claude_runner import Turn, transcript_path
 from app.services.identifiers import is_canonical_uuid, valid_agent_id
-from app.services.session_modes import session_modes_for
 from app.services.session_registry import SessionDeletingError
 from app.services.session_router import RouteCancelled, RouteError
 from app.services.settings_store import get_settings_store
@@ -106,11 +105,6 @@ async def send_message(payload: ChatRequest, request: Request) -> TurnAcceptedOu
         # Session ids name transcript files inside the agent's project dir.
         raise HTTPException(status_code=400, detail="invalid session id")
     await _validate_session_owner(request, payload.agent_id, payload.session_id)
-    if payload.mark_auto and transcript_path(payload.session_id, payload.agent_id).is_file():
-        raise HTTPException(
-            status_code=400,
-            detail="mark_auto is only for a new session",
-        )
     registry = _registry(request)
     try:
         turn_id = await turn_intake.submit_turn(
@@ -132,8 +126,6 @@ async def send_message(payload: ChatRequest, request: Request) -> TurnAcceptedOu
         raise HTTPException(
             status_code=503, detail="agent runtime is not running"
         ) from exc
-    if payload.mark_auto:
-        await session_modes_for(request).set_mode(payload.session_id, "auto")
     return TurnAcceptedOut(session_id=payload.session_id, turn_id=turn_id)
 
 
