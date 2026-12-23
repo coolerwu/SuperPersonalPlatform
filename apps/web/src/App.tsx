@@ -216,6 +216,15 @@ function queuedNotice(count: number): string {
 const AGENT_STORAGE_KEY = "acc.selectedAgent";
 const AUTO_PENDING_KEY = "acc.autoEntryPending";
 
+type ViaBannerKind = "joined" | "created" | "direct" | "manual";
+
+const VIA_BANNER_TEXT: Record<ViaBannerKind, string> = {
+  joined: "自动路由 · 已归入本会话",
+  created: "自动路由 · 已新建会话",
+  direct: "已新建会话",
+  manual: "已归入本会话",
+};
+
 const PENDING_AUTO_TTL_MS = 10 * 60 * 1000;
 
 type PendingAutoRoute = {
@@ -405,10 +414,12 @@ export default function App() {
   // Automatic entry (empty session id = auto entry) state.
   const [autoEntryRouting, setAutoEntryRouting] = useState(false);
   const [autoEntryError, setAutoEntryError] = useState("");
+  const [autoEntryDirectError, setAutoEntryDirectError] = useState("");
   const [autoEntryPickerOpen, setAutoEntryPickerOpen] = useState(false);
+  const [autoRouteEnabled, setAutoRouteEnabled] = useState(true);
   const [viaBanner, setViaBanner] = useState<{
     sessionId: string;
-    kind: "joined" | "created";
+    kind: ViaBannerKind;
   } | null>(null);
 
   const streamsRef = useRef<Map<string, EventSource>>(new Map());
@@ -1081,7 +1092,7 @@ export default function App() {
     return `附件已上传到工作区：\n${attachmentBlock}${text ? `\n\n${text}` : ""}`;
   }
 
-  function setViaBannerFor(sessionId: string, kind: "joined" | "created" | null) {
+  function setViaBannerFor(sessionId: string, kind: ViaBannerKind | null) {
     if (viaBannerTimerRef.current !== null) {
       window.clearTimeout(viaBannerTimerRef.current);
       viaBannerTimerRef.current = null;
@@ -1102,7 +1113,7 @@ export default function App() {
     forAgent: string,
     target: string,
     turnId: string,
-    banner: "joined" | "created" | null,
+    banner: ViaBannerKind | null,
   ) {
     if (forAgent !== agentIdRef.current) return;
     sessionAgentRef.current[target] = forAgent;
@@ -1291,6 +1302,86 @@ export default function App() {
     });
   }
 
+  async function sendFromNewSession(
+    target: SessionTarget | null,
+    attachments: Attachment[] = [],
+    textOverride?: string,
+  ): Promise<boolean> {
+    if (!autoRouteEnabled) return sendNewSessionDirect(attachments, textOverride);
+    return sendFromAutoEntry(target, attachments, textOverride);
+  }
+
+  function cancelStalePendingRoute(agent: string) {
+    const existing = readPendingAutoRoute();
+    if (!existing || existing.agentId !== agent) return;
+    storePendingAutoRoute(null);
+    void api.cancelAutoMessage(existing.requestId).catch(() => undefined);
+  }
+
+  async function sendToNewSessionEntry(
+    forAgent: string,
+    key: string,
+    targetSessionId: string,
+    content: string,
+    banner: ViaBannerKind,
+  ) {
+    const response = await api.sendMessage({
+      agent_id: forAgent,
+      session_id: targetSessionId,
+      content,
+    });
+    setDraftFor(key, "");
+    clearAttachmentsFor(key);
+    clearQuoteFor(key);
+    clearLiveNotice(response.session_id);
+    optimisticUser(
+      response.session_id,
+      content,
+      response.turn_id,
+      streamsRef.current.has(response.session_id),
+    );
+    jumpToSession(forAgent, response.session_id, response.turn_id, banner);
+  }
+
+  async function sendNewSessionDirect(
+    attachments: Attachment[] = [],
+    textOverride?: string,
+  ): Promise<boolean> {
+    if (autoEntryRoutingRef.current || autoEntryPickingRef.current) return false;
+    const forAgent = agentIdRef.current || agentId;
+    if (!forAgent) return false;
+    const resolved = resolveSend(
+      { agentId: forAgent, sessionId: "" },
+      { agentId: forAgent, sessionId: "" },
+      draftsRef.current,
+      textOverride,
+    );
+    const key = resolved.key;
+    const text = resolved.text;
+    if (!text && attachments.length === 0) return false;
+    cancelStalePendingRoute(forAgent);
+    const content = composeAutoEntryContent(text, attachments);
+    autoEntryPickingRef.current = true;
+    setAutoEntryError("");
+    setAutoEntryDirectError("");
+    setAutoEntryPickerOpen(false);
+    try {
+      await sendToNewSessionEntry(
+        forAgent,
+        key,
+        newSessionId(),
+        content,
+        "direct",
+      );
+      return true;
+    } catch (exc) {
+      setAutoEntryDirectError(describeApiError(exc));
+      return false;
+    } finally {
+      autoEntryPickingRef.current = false;
+    }
+  }
+
   async function sendVoiceFromAutoEntry(
     target: SessionTarget,
     attachments: Attachment[],
@@ -1298,7 +1389,7 @@ export default function App() {
   ): Promise<boolean> {
     const key = sessionKey(target.agentId, target.sessionId);
     const combined = mergeDraft(draftsRef.current[key] ?? "", text);
-    const sent = await sendFromAutoEntry(target, attachments, combined);
+    const sent = await sendFromNewSession(target, attachments, combined);
     if (!sent && !autoEntryRoutingRef.current) {
       setDraftFor(key, combined);
     }
@@ -1344,11 +1435,7 @@ export default function App() {
     const text = (draftsRef.current[key] ?? "").trim();
     const files = attachmentsByKey[key] ?? [];
     if (!text && files.length === 0) return;
-    const existing = readPendingAutoRoute();
-    if (existing && existing.agentId === forAgent) {
-      storePendingAutoRoute(null);
-      void api.cancelAutoMessage(existing.requestId).catch(() => undefined);
-    }
+    cancelStalePendingRoute(forAgent);
     const content = composeAutoEntryContent(text, files);
     const newSession = destination === null;
     const targetSessionId = destination ?? newSessionId();
@@ -1356,26 +1443,12 @@ export default function App() {
     setAutoEntryError("");
     setAutoEntryPickerOpen(false);
     try {
-      const response = await api.sendMessage({
-        agent_id: forAgent,
-        session_id: targetSessionId,
-        content,
-      });
-      setDraftFor(key, "");
-      clearAttachmentsFor(key);
-      clearQuoteFor(key);
-      clearLiveNotice(response.session_id);
-      optimisticUser(
-        response.session_id,
-        content,
-        response.turn_id,
-        streamsRef.current.has(response.session_id),
-      );
-      jumpToSession(
+      await sendToNewSessionEntry(
         forAgent,
-        response.session_id,
-        response.turn_id,
-        newSession ? "created" : "joined",
+        key,
+        targetSessionId,
+        content,
+        newSession ? "direct" : "manual",
       );
     } catch (exc) {
       setAutoEntryError(describeApiError(exc));
@@ -1391,6 +1464,10 @@ export default function App() {
     setCommandReply(null);
     setFocus(null);
     setError("");
+    setAutoRouteEnabled(true);
+    setAutoEntryError("");
+    setAutoEntryDirectError("");
+    setAutoEntryPickerOpen(false);
     sessionIdRef.current = "";
     setSessionId("");
     pushPath(pathForView("chat", "", agentIdRef.current));
@@ -2156,6 +2233,14 @@ export default function App() {
     draftKeyRef.current = key;
     setDraft(draftsRef.current[key] ?? "");
   }, [agentId, sessionId]);
+
+  useEffect(() => {
+    if (view !== "chat" || sessionId) return;
+    setAutoRouteEnabled(true);
+    setAutoEntryError("");
+    setAutoEntryDirectError("");
+    setAutoEntryPickerOpen(false);
+  }, [agentId, sessionId, view]);
 
   useEffect(() => {
     if (autoEntryResumedRef.current) return;
@@ -2964,7 +3049,7 @@ export default function App() {
     return result;
   }
 
-  /** 新建会话 creates a manual session that never takes part in routing. */
+  /** Create an explicit empty session (e.g. /new or note follow-up); it takes part in routing later. */
   function newSession(): string {
     if (!agentId) return "";
     const id = newSessionId();
@@ -3167,24 +3252,29 @@ export default function App() {
   const autoEntryMode = !sessionId;
   const viaBannerText =
     viaBanner && viaBanner.sessionId === sessionId
-      ? viaBanner.kind === "created"
-        ? "来自自动入口 · 已新建会话"
-        : "来自自动入口 · 已归入本会话"
+      ? VIA_BANNER_TEXT[viaBanner.kind]
       : "";
 
   const autoEntryHero = (
     <div className="auto-entry-hero">
-      <span className="auto-entry-kicker">✦ 自动入口</span>
+      <span className="auto-entry-kicker">✦ 新建会话</span>
       <h1>问我就行</h1>
       <p>
-        在自动入口问一句，自动归到相关的会话或新开一条。发送后跳进那个会话，之后就在里面接着问，不再经过路由。
+        默认自动路由：自动归到相关的会话或新开一条；关掉输入框上的「自动路由」就直接新建一条会话，不经过判断。发送后跳进那个会话，之后就在里面接着问。
       </p>
     </div>
   );
 
   const autoEntryExtras = (
     <>
-      {autoEntryError && (
+      {!autoRouteEnabled && autoEntryDirectError && (
+        <div className="auto-entry-route-error" role="alert">
+          <div className="auto-entry-route-error-title">
+            ⚠ {autoEntryDirectError}
+          </div>
+        </div>
+      )}
+      {autoRouteEnabled && autoEntryError && (
         <div className="auto-entry-route-error" role="alert">
           <div className="auto-entry-route-error-title">⚠ {autoEntryError}</div>
           <div className="auto-entry-route-error-note">
@@ -3291,9 +3381,8 @@ export default function App() {
         unread={unreadBySession}
         sessionId={sessionId}
         onSelectSession={openSession}
-        onSelectAutoEntry={openAutoEntry}
-        autoEntryActive={view === "chat" && !sessionId}
-        onNewSession={newSession}
+        newSessionActive={view === "chat" && !sessionId}
+        onNewSession={openAutoEntry}
         onDeleteSession={(id) => {
           setSessionToDelete(sessions.find((item) => item.id === id) ?? null);
         }}
@@ -3430,6 +3519,16 @@ export default function App() {
               pendingSend={autoEntryMode ? false : pendingHere}
               routing={autoEntryMode && autoEntryRouting}
               onCancelRouting={cancelAutoEntryRouting}
+              autoRoute={autoRouteEnabled}
+              onToggleAutoRoute={() => {
+                if (autoEntryRoutingRef.current || autoEntryPickingRef.current) {
+                  return;
+                }
+                setAutoRouteEnabled((current) => !current);
+                setAutoEntryError("");
+                setAutoEntryDirectError("");
+                setAutoEntryPickerOpen(false);
+              }}
               error={autoEntryMode ? "" : error}
               notice={autoEntryMode ? "" : live.notice}
               commandReply={autoEntryMode ? null : visibleCommandReply}
@@ -3454,7 +3553,7 @@ export default function App() {
               onClearQuote={() => clearQuoteFor(activeKey)}
               onAddAttachment={(file) => addAttachmentFor(activeKey, file)}
               onRemoveAttachment={(path) => removeAttachmentFor(activeKey, path)}
-              onSend={autoEntryMode ? sendFromAutoEntry : send}
+              onSend={autoEntryMode ? sendFromNewSession : send}
               onVoiceSend={autoEntryMode ? sendVoiceFromAutoEntry : sendVoice}
               onVoiceCancelled={() => showAppTip("录音已取消")}
               onCancel={() => void cancel()}
@@ -3466,7 +3565,11 @@ export default function App() {
               viaBanner={viaBannerText}
               composerExtras={autoEntryMode ? autoEntryExtras : undefined}
               placeholder={
-                autoEntryMode ? "直接问，自动归到相关会话或新开一条…" : undefined
+                autoEntryMode
+                  ? autoRouteEnabled
+                    ? "直接问，自动归到相关会话或新开一条…"
+                    : "直接新建一条会话，不经过路由…"
+                  : undefined
               }
             />
           )}

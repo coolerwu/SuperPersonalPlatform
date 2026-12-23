@@ -133,6 +133,23 @@ describe("ChatPanel auto entry mode", () => {
     mocks.state.asrEnabled = false;
   });
 
+  it("shows the auto-route switch above the composer card and toggles it", () => {
+    const onToggleAutoRoute = vi.fn();
+    render(
+      <ChatPanel
+        {...baseProps()}
+        autoEntry
+        autoRoute
+        onToggleAutoRoute={onToggleAutoRoute}
+      />,
+    );
+    const toggle = screen.getByRole("switch", { name: "自动路由" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(toggle.closest(".composer-card")).toBeNull();
+    fireEvent.click(toggle);
+    expect(onToggleAutoRoute).toHaveBeenCalledTimes(1);
+  });
+
   it("never opens the slash command palette in the auto entry", () => {
     render(
       <ChatPanel
@@ -151,9 +168,9 @@ describe("ChatPanel automatic-entry banner", () => {
     render(
       <ChatPanel
         {...baseProps()}
-        viaBanner="来自自动入口 · 已归入本会话"
+        viaBanner="自动路由 · 已归入本会话"
       />,
     );
-    expect(screen.getByText("来自自动入口 · 已归入本会话")).toBeTruthy();
+    expect(screen.getByText("自动路由 · 已归入本会话")).toBeTruthy();
   });
 });

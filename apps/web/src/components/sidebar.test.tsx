@@ -32,8 +32,7 @@ function makeProps(sessions: SessionSummary[]) {
     unread: {},
     sessionId: "",
     onSelectSession: noop,
-    onSelectAutoEntry: noop,
-    autoEntryActive: false,
+    newSessionActive: false,
     onNewSession: noop,
     onDeleteSession: noop,
     onRenameSession: noop,
@@ -88,23 +87,22 @@ describe("Sidebar capability menu", () => {
   });
 });
 
-describe("Sidebar automatic entry", () => {
-  it("pins the auto entry above the new-session button and marks it active", () => {
-    const onSelectAutoEntry = vi.fn();
+describe("Sidebar new session entry", () => {
+  it("shows a single new-session entry and marks it active", () => {
+    const onNewSession = vi.fn();
     render(
       <Sidebar
         {...makeProps([session({ id: "a", title: "已有会话" })])}
-        onSelectAutoEntry={onSelectAutoEntry}
-        autoEntryActive
+        onNewSession={onNewSession}
+        newSessionActive
       />,
     );
-    const entry = screen.getByRole("button", { name: /自动入口/ });
+    const entry = screen.getByRole("button", { name: /新建会话/ });
     expect(entry.className).toContain("active");
     fireEvent.click(entry);
-    expect(onSelectAutoEntry).toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: /新建会话/ })).toBeTruthy();
+    expect(onNewSession).toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: /自动入口/ })).toBeNull();
   });
-
 });
 
 describe("Sidebar session archive", () => {

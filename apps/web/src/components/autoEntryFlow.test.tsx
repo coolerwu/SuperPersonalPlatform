@@ -165,7 +165,7 @@ describe("auto entry flow", () => {
       accepted: true,
       created: true,
     });
-    expect(screen.queryByText("来自自动入口 · 已新建会话")).toBeNull();
+    expect(screen.queryByText("自动路由 · 已新建会话")).toBeNull();
   });
 
 
@@ -200,14 +200,50 @@ describe("auto entry flow", () => {
       accepted: true,
       created: true,
     });
-    await screen.findByText("来自自动入口 · 已新建会话");
+    await screen.findByText("自动路由 · 已新建会话");
+  });
+
+  it("defaults to auto routing and shows a single new-session entry", async () => {
+    await openAutoEntry();
+    const toggle = screen.getByRole("switch", { name: "自动路由" });
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText("自动归到相关会话或新开一条")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /自动入口/ })).toBeNull();
+    expect(screen.getAllByRole("button", { name: /新建会话/ }).length).toBe(1);
+  });
+
+  it("creates a new session directly when auto routing is turned off", async () => {
+    await openAutoEntry();
+    fireEvent.click(screen.getByRole("switch", { name: "自动路由" }));
+    expect(
+      screen.getByRole("switch", { name: "自动路由" }).getAttribute("aria-checked"),
+    ).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: /新建会话/ }));
+    expect(
+      screen.getByRole("switch", { name: "自动路由" }).getAttribute("aria-checked"),
+    ).toBe("true");
+    fireEvent.click(screen.getByRole("switch", { name: "自动路由" }));
+    const offAgain = screen.getByPlaceholderText("直接新建一条会话，不经过路由…");
+    fireEvent.change(offAgain, { target: { value: "直接开一条" } });
+    fireEvent.click(screen.getByLabelText("发送"));
+    await screen.findByText("已新建会话");
+    expect(api.sendAutoMessage).not.toHaveBeenCalled();
+    expect(api.sendMessage).toHaveBeenCalledTimes(1);
+    const sent = api.sendMessage.mock.calls[0][0] as {
+      agent_id: string;
+      session_id: string;
+      content: string;
+    };
+    expect(sent.agent_id).toBe("default");
+    expect(sent.session_id).not.toBe(S1);
+    expect(sent.content).toBe("直接开一条");
   });
 
   it("sends /-prefixed text as a plain routed message", async () => {
     const input = await openAutoEntry();
     fireEvent.change(input, { target: { value: "/compact 看看" } });
     fireEvent.click(screen.getByLabelText("发送"));
-    await screen.findByText("来自自动入口 · 已新建会话");
+    await screen.findByText("自动路由 · 已新建会话");
     expect(api.sendAutoMessage.mock.calls[0][0]).toMatchObject({
       content: "/compact 看看",
       route_text: "/compact 看看",
@@ -219,7 +255,7 @@ describe("auto entry flow", () => {
     const input = await openAutoEntry();
     fireEvent.change(input, { target: { value: "新话题" } });
     fireEvent.click(screen.getByLabelText("发送"));
-    await screen.findByText("来自自动入口 · 已新建会话");
+    await screen.findByText("自动路由 · 已新建会话");
     expect(api.sendAutoMessage.mock.calls[0][0]).toMatchObject({
       agent_id: "default",
       content: "新话题",
@@ -256,7 +292,7 @@ describe("auto entry flow", () => {
       session_id: S1,
       content: "手动过去",
     });
-    await screen.findByText("来自自动入口 · 已归入本会话");
+    await screen.findByText("已归入本会话");
   });
 
   it("creates a fresh session when picking 新开会话", async () => {
@@ -279,7 +315,7 @@ describe("auto entry flow", () => {
     };
     expect(sent.session_id).not.toBe(S1);
     expect(sent.content).toBe("另起一条");
-    await screen.findByText("来自自动入口 · 已新建会话");
+    await screen.findByText("已新建会话");
   });
 
 
@@ -300,7 +336,7 @@ describe("auto entry flow", () => {
     fireEvent.click(screen.getByLabelText("发送"));
     await screen.findByText(/Failed to fetch/);
     fireEvent.click(screen.getByRole("button", { name: "重试路由" }));
-    await screen.findByText("来自自动入口 · 已新建会话");
+    await screen.findByText("自动路由 · 已新建会话");
     expect(api.sendAutoMessage.mock.calls[1][0].request_id).toBe(
       api.sendAutoMessage.mock.calls[0][0].request_id,
     );
@@ -323,7 +359,7 @@ describe("auto entry flow", () => {
     fireEvent.click(screen.getByLabelText("发送"));
     await screen.findByText(/路由失败：暂时不可用/);
     fireEvent.click(screen.getByRole("button", { name: "重试路由" }));
-    await screen.findByText("来自自动入口 · 已新建会话");
+    await screen.findByText("自动路由 · 已新建会话");
     expect(api.sendAutoMessage).toHaveBeenCalledTimes(2);
     expect(api.sendAutoMessage.mock.calls[1][0]).toMatchObject({
       content: "再试一次",

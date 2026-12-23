@@ -67,6 +67,9 @@ type ChatPanelProps = {
   /** Automatic entry: routing runs inside the composer card as its own state. */
   routing?: boolean;
   onCancelRouting?: () => void;
+  /** New-session entry: auto-route switch shown above the composer card. */
+  autoRoute?: boolean;
+  onToggleAutoRoute?: () => void;
   error: string;
   notice: string;
   commandReply: { command: string; text: string } | null;
@@ -837,6 +840,34 @@ export function ChatPanel(props: ChatPanelProps) {
         {asrEnabled && voiceStatus === "idle" && voiceNotice && (
           <div className="composer-voice-tip" role="status">
             {voiceNotice}
+          </div>
+        )}
+        {props.autoEntry && props.onToggleAutoRoute && (
+          <div className="composer-auto-route">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(props.autoRoute)}
+              aria-label="自动路由"
+              className={`auto-route-switch ${props.autoRoute ? "on" : ""}`}
+              disabled={props.routing}
+              onClick={props.onToggleAutoRoute}
+              title={
+                props.autoRoute
+                  ? "自动路由开启：自动归到相关会话或新开一条；点击关闭"
+                  : "自动路由关闭：直接新建一条会话；点击开启"
+              }
+            >
+              <span className="auto-route-track" aria-hidden="true">
+                <span className="auto-route-thumb" />
+              </span>
+              <span>自动路由</span>
+            </button>
+            <span className="auto-route-hint">
+              {props.autoRoute
+                ? "自动归到相关会话或新开一条"
+                : "直接新建一条会话，不经过路由"}
+            </span>
           </div>
         )}
         <div

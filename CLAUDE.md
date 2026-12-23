@@ -35,7 +35,7 @@
 
 见 `docs/architecture/chat.md`：接口与 SSE 事件、排队/中断/取消、断线续传与探活、附件与产物、命令面板、会话级任务区与会话事件。
 
-- 自动入口是网页默认入口（侧栏顶部固定）：提交先跑进程内路由 Agent（复用当前 Agent 的 Provider/模型，只读工具 `list_sessions`/`read_session_recent`/`search_sessions` 与 `route`，不设超时、可取消、失败不兜底、同 Agent 串行），在当前 Agent 所有未归档会话中决定续接哪条或新开，再把原文入队并跳转；请求按 `request_id` 幂等，判断中刷新页面会恢复判断态并用同一 `request_id` 重新挂上（只有显式取消才中止）；没有会话模式（见 ADR-0012）。侧栏「新建会话」免路由直接开一条新会话。`SessionArchiveService` 按天把当前 Agent 所有未归档、非忙碌且超过 `runtime.session_auto_archive_days` 无新 turn 的会话归档（不删除，新 turn 取消归档）。微信、定时与渠道不受影响。
+- 网页默认入口是侧栏顶部唯一的「新建会话」（空 `sessionId`，代码里仍叫 auto entry），输入框上方有默认开启、可关闭的「自动路由」开关：开启时提交先跑进程内路由 Agent（复用当前 Agent 的 Provider/模型，只读工具 `list_sessions`/`read_session_recent`/`search_sessions` 与 `route`，不设超时、可取消、失败不兜底、同 Agent 串行），在当前 Agent 所有未归档会话中决定续接哪条或新开，再把原文入队并跳转；关闭时直接新建一条会话并发送，不经过路由。请求按 `request_id` 幂等，判断中刷新页面会恢复判断态并用同一 `request_id` 重新挂上（只有显式取消才中止）；没有会话模式（见 ADR-0012）。`SessionArchiveService` 按天把当前 Agent 所有未归档、非忙碌且超过 `runtime.session_auto_archive_days` 无新 turn 的会话归档（不删除，新 turn 取消归档）。微信、定时与渠道不受影响。
 
 ### 渠道与定时
 

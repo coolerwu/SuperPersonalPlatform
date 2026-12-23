@@ -198,8 +198,7 @@ type SidebarProps = {
   unread: Record<string, "done" | "failed">;
   sessionId: string;
   onSelectSession: (id: string) => void;
-  onSelectAutoEntry: () => void;
-  autoEntryActive: boolean;
+  newSessionActive: boolean;
   onNewSession: () => void;
   onDeleteSession: (id: string) => void;
   onRenameSession: (id: string) => void;
@@ -364,19 +363,11 @@ export function Sidebar(props: SidebarProps) {
             <span className="sidebar-group-count">{activeSessions.length}</span>
           </div>
           <button
-            className={`sidebar-action auto-entry ${props.autoEntryActive ? "active" : ""}`}
-            onClick={props.onSelectAutoEntry}
-            title="自动入口：发一句，自动归到相关会话或新开一条"
-          >
-            <span className="sidebar-action-icon" aria-hidden="true">✦</span>
-            <span>自动入口</span>
-          </button>
-          <button
-            className="sidebar-action new-session"
+            className={`sidebar-action new-session ${props.newSessionActive ? "active" : ""}`}
             onClick={props.onNewSession}
-            title="直接开一条新会话，不经过自动路由"
+            title="新建会话：默认自动路由，可在输入框关闭"
           >
-            <span className="sidebar-action-icon">+</span>
+            <span className="sidebar-action-icon" aria-hidden="true">+</span>
             <span>新建会话</span>
           </button>
           <div className="session-list">

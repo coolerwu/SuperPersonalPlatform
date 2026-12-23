@@ -1615,6 +1615,75 @@ textarea {
   cursor: default;
 }
 
+.composer-auto-route {
+  max-width: var(--chat-lane);
+  margin: 0 auto 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.auto-route-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px 3px 5px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.auto-route-switch:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: rgb(var(--accent-rgb) / 0.3);
+}
+
+.auto-route-switch:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.auto-route-track {
+  position: relative;
+  width: 26px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition: background 120ms ease;
+}
+
+.auto-route-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  transition: transform 120ms ease;
+}
+
+.auto-route-switch.on .auto-route-track {
+  background: var(--accent);
+}
+
+.auto-route-switch.on .auto-route-thumb {
+  transform: translateX(10px);
+}
+
+.auto-route-hint {
+  color: var(--muted);
+}
+
 .composer-routing-status {
   grid-area: tools;
   display: inline-flex;
@@ -8163,7 +8232,7 @@ details.run-trace-subagent.history {
   font-style: italic;
 }
 
-/* ---------- Automatic entry (自动入口) ---------- */
+/* ---------- New session entry (auto route) ---------- */
 .chat-panel.auto-entry-panel .message-scroll {
   display: flex;
   flex-direction: column;
