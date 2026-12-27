@@ -39,6 +39,7 @@ function makeProps(sessions: SessionSummary[]) {
     onArchiveSession: noop,
     onOpenMemory: noop,
     onOpenKnowledge: noop,
+    onOpenIdeas: noop,
     onOpenSkills: noop,
     onOpenTools: noop,
     onOpenPlugins: noop,
@@ -53,6 +54,7 @@ function makeProps(sessions: SessionSummary[]) {
     onOpenSettingsTab: noop,
     memoryActive: false,
     knowledgeActive: false,
+    ideasActive: false,
     skillsActive: false,
     toolsActive: false,
     pluginsActive: false,
@@ -84,6 +86,22 @@ describe("Sidebar capability menu", () => {
     const head = screen.getByRole("button", { name: "Agent 能力" });
     expect(head.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByText("技能")).toBeTruthy();
+  });
+});
+
+describe("Sidebar features workspace", () => {
+  it("opens the ideas page from its own entry", () => {
+    const onOpenIdeas = vi.fn();
+    render(
+      <Sidebar
+        {...makeProps([])}
+        workspace="features"
+        onOpenIdeas={onOpenIdeas}
+      />,
+    );
+    const entry = screen.getByRole("button", { name: /想法/ });
+    fireEvent.click(entry);
+    expect(onOpenIdeas).toHaveBeenCalled();
   });
 });
 

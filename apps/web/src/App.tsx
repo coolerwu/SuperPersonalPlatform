@@ -48,6 +48,7 @@ import { Sidebar } from "./components/Sidebar";
 const FEATURES_VIEWS = new Set<View>([
   "settings",
   "knowledge",
+  "ideas",
   "backtest",
   "journal",
   "chan",
@@ -70,6 +71,10 @@ const PAGE_LOADERS = {
   knowledge: () =>
     import("./components/RandomNotesPage").then((module) => ({
       default: module.RandomNotesPage,
+    })),
+  ideas: () =>
+    import("./components/IdeasPage").then((module) => ({
+      default: module.IdeasPage,
     })),
   skills: () =>
     import("./components/SkillsPage").then((module) => ({
@@ -112,6 +117,7 @@ const PAGE_LOADERS = {
 const SettingsPage = lazy(PAGE_LOADERS.settings);
 const MemoryPage = lazy(PAGE_LOADERS.memory);
 const RandomNotesPage = lazy(PAGE_LOADERS.knowledge);
+const IdeasPage = lazy(PAGE_LOADERS.ideas);
 const SkillsPage = lazy(PAGE_LOADERS.skills);
 const ToolsPage = lazy(PAGE_LOADERS.tools);
 const PluginsPage = lazy(PAGE_LOADERS.plugins);
@@ -527,6 +533,8 @@ export default function App() {
         ? "记忆"
         : view === "knowledge"
           ? "随机笔记"
+          : view === "ideas"
+            ? "想法"
           : view === "skills"
             ? "技能"
             : view === "tools"
@@ -3398,6 +3406,7 @@ export default function App() {
         }}
         onOpenMemory={() => openView("memory")}
         onOpenKnowledge={() => openView("knowledge")}
+        onOpenIdeas={() => openView("ideas")}
         onOpenSkills={() => openView("skills")}
         onOpenTools={() => openView("tools")}
         onOpenPlugins={() => openView("plugins")}
@@ -3410,6 +3419,7 @@ export default function App() {
         settingsActive={view === "settings"}
         memoryActive={view === "memory"}
         knowledgeActive={view === "knowledge"}
+        ideasActive={view === "ideas"}
         skillsActive={view === "skills"}
         toolsActive={view === "tools"}
         pluginsActive={view === "plugins"}
@@ -3438,6 +3448,8 @@ export default function App() {
             openView("settings");
           }}
         />
+      ) : view === "ideas" ? (
+        <IdeasPage onClose={() => openView("chat")} />
       ) : view === "skills" ? (
         <SkillsPage
           skills={skills}

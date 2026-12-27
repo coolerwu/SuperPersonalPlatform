@@ -239,11 +239,13 @@ def test_browser_startup_failure_still_tears_down_browser(
     assert order == ["browser.shutdown"]
 
 
-def test_database_metadata_has_five_tables():
+def test_database_metadata_tables():
     assert set(Base.metadata.tables) == {
         "backtests",
         "channel_deliveries",
         "channel_inbounds",
         "cron_jobs",
+        "idea_drafts",
+        "idea_items",
         "running_sessions",
     }

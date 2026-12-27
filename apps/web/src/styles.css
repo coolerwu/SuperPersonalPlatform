@@ -8365,3 +8365,258 @@ details.run-trace-subagent.history {
   color: var(--faint);
   white-space: nowrap;
 }
+
+/* Ideas */
+.ideas-new-item {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 14px;
+}
+
+.ideas-new-item input {
+  flex: 1;
+  min-width: 0;
+}
+
+.ideas-empty {
+  color: var(--muted);
+  font-size: 14px;
+  text-align: center;
+  padding: 28px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.ideas-notice {
+  font-size: 13px;
+  color: var(--ok-ink);
+  background: var(--ok-soft);
+  border: 1px solid rgba(21, 128, 61, 0.2);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+.ideas-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ideas-item-card {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    "title status"
+    "meta meta";
+  gap: 4px 12px;
+  text-align: left;
+  align-items: center;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 120ms ease, transform 80ms ease;
+}
+
+.ideas-item-card:hover {
+  border-color: var(--border-strong);
+}
+
+.ideas-item-card.done {
+  opacity: 0.78;
+}
+
+.ideas-item-title {
+  grid-area: title;
+  font-weight: 600;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.ideas-status {
+  grid-area: status;
+  font-size: 12px;
+  border-radius: 999px;
+  padding: 2px 9px;
+  white-space: nowrap;
+}
+
+.ideas-status.open {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+
+.ideas-status.done {
+  background: var(--ok-soft);
+  color: var(--ok-ink);
+}
+
+.ideas-item-meta {
+  grid-area: meta;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ideas-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ideas-detail-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ideas-detail-title > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ideas-detail-title h2 {
+  margin: 0;
+  font-size: 19px;
+  overflow-wrap: anywhere;
+}
+
+.ideas-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+
+.ideas-composer textarea,
+.ideas-draft textarea {
+  width: 100%;
+}
+
+.ideas-composer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ideas-spacer {
+  flex: 1;
+}
+
+.ideas-file-label {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.ideas-file-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+}
+
+.ideas-image-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ideas-image-chip {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--panel-2);
+  display: block;
+  flex: 0 0 auto;
+}
+
+.ideas-image-chip img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.ideas-image-chip > button {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  line-height: 1;
+  font-size: 13px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+
+.ideas-draft-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ideas-draft {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: var(--shadow-sm);
+}
+
+.ideas-draft-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ideas-edited {
+  font-size: 11px;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+
+.ideas-mini {
+  padding: 4px 9px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+
+.ideas-draft-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.6;
+}

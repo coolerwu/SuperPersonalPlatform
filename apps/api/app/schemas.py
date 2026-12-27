@@ -679,3 +679,11 @@ class AllocationEntryUpdate(BaseModel):
     price: float | None = Field(default=None, gt=0)
     fees: float | None = Field(default=None, ge=0)
     note: str | None = Field(default=None, max_length=2_000)
+
+
+class IdeaItemCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+class IdeaItemUpdate(BaseModel):
+    status: Literal["open", "done"] | None = None

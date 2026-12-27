@@ -25,6 +25,7 @@ from app.routers.channels import router as channels_router
 from app.routers.chat import router as chat_router
 from app.routers.chan import router as chan_router
 from app.routers.cron import router as cron_router
+from app.routers.ideas import router as ideas_router
 from app.routers.knowledge import router as knowledge_router
 from app.routers.maps import router as maps_router
 from app.routers.mcp_endpoint import router as mcp_endpoint_router
@@ -289,6 +290,7 @@ def create_app(*, start_worker: bool = True) -> FastAPI:
     app.include_router(sessions_router)
     app.include_router(chat_router)
     app.include_router(cron_router)
+    app.include_router(ideas_router)
     app.include_router(knowledge_router)
     app.include_router(maps_router)
     app.include_router(memories_router)

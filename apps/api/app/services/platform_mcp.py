@@ -16,6 +16,7 @@ from app.services import (  # noqa: F401 - imports register the tools
     allocation_tools,
     backtest_tools,
     chan_tools,
+    ideas_tools,
     trade_journal_tools,
 )
 from app.services.skill_tools import SKILL_TOOL_REGISTRY, SkillToolContext
@@ -46,6 +47,8 @@ BUSINESS_TOOL_NAMES = (
     "allocation_entry_update",
     "chan_analyze",
     "chan_backtest",
+    "ideas_list",
+    "ideas_read",
 )
 
 READ_ONLY_TOOLS = frozenset(
@@ -60,6 +63,8 @@ READ_ONLY_TOOLS = frozenset(
         "allocation_entries",
         "chan_analyze",
         "chan_backtest",
+        "ideas_list",
+        "ideas_read",
     }
 )
 
@@ -111,6 +116,13 @@ def _annotations(name: str) -> Any:
     return ToolAnnotations(**hints)
 
 
+def _mcp_content_result(result: Any) -> dict[str, Any] | None:
+    """Tools that need image blocks return them under a private marker key."""
+    if isinstance(result, dict) and isinstance(result.get("__mcp_content__"), list):
+        return {"content": result["__mcp_content__"]}
+    return None
+
+
 def _adapt_tool(base: Any) -> Any:
     from claude_agent_sdk import tool
 
@@ -132,6 +144,9 @@ def _adapt_tool(base: Any) -> Any:
                 "content": [{"type": "text", "text": message}],
                 "is_error": True,
             }
+        direct = _mcp_content_result(result)
+        if direct is not None:
+            return direct
         return {"content": [{"type": "text", "text": _result_text(result)}]}
 
     return handler

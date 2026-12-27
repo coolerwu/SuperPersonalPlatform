@@ -3,6 +3,7 @@ export type View =
   | "settings"
   | "memory"
   | "knowledge"
+  | "ideas"
   | "skills"
   | "tools"
   | "plugins"
@@ -18,6 +19,7 @@ const VIEW_PATHS: Record<View, string> = {
   settings: "/config",
   memory: "/memory",
   knowledge: "/knowledge",
+  ideas: "/ideas",
   skills: "/skills",
   tools: "/tools",
   plugins: "/plugins",

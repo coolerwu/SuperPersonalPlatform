@@ -60,7 +60,7 @@ _避免_：过期天数、保留天数、自动会话归档天数
 **技能（skill）** — `claude/skills/<name>/SKILL.md` 的 Markdown 说明，所有 Agent 共享，没有启用开关。
 **种子技能（seed skill）** — 平台随版本分发的技能模板（`apps/api/app/seed_skills/`），按哈希跟踪初始化状态。
 **插件集市** — Claude Code 官方集市 `anthropics/claude-plugins-official`；插件装在 `claude/plugins/`，所有 Agent 共享。
-**平台业务工具（`platform_tools`）** — 回测、行情、交易记录、资产配置、缠论共 19 个工具，经进程内 MCP server 以 `mcp__platform_tools__*` 暴露。
+**平台业务工具（`platform_tools`）** — 回测、行情、交易记录、资产配置、缠论、想法共 21 个工具，经进程内 MCP server 以 `mcp__platform_tools__*` 暴露；其中想法的 `ideas_list` / `ideas_read` 只读。
 **浏览器工具（`browser`）** — 平台进程内的 Playwright MCP server，`mcp__browser__*`；每个会话独立标签页，共享登录态。
 **地图工具（`amap`）** — 高德官方 HTTP MCP；启用且有 Key 时以 `mcp__amap__*` 出现。
 **知识库工具（`knowledge`）** — 平台进程内的知识库 MCP server，`mcp__knowledge__*`，共 15 个工具；按 Agent 配置页的知识库工具开关挂载。它是 Agent 接触知识库的**唯一通道**：镜像目录属于禁区，Bash 与文件工具的直接读写都会被拒绝。工具只在知识库目录内操作 `.md`/`.txt` 并读取受支持格式的图片；删除限于单篇笔记或单个附件；`status` 返回同步状态；通过服务器指令指向根目录 `README.md`。
@@ -78,6 +78,15 @@ _避免_：过期天数、保留天数、自动会话归档天数
 **批量删除保护** — 知识库同步的护栏：准备传播的本地删除达到 20 个且超过已跟踪文件一半时，视为本地镜像事故，不传播删除并从远端恢复本地文件。
 **随机笔记** — `/knowledge` 页面每次随机展示一篇知识库笔记；洗牌进度存在 `knowledge_deck.json`。
 **Obsidian 方言** — 知识库笔记遵循的 Obsidian 扩展语法（`![[图片]]` 嵌入、`[[双链]]`、YAML frontmatter、callout 等），超出标准 Markdown 的写法需要单独解析。
+
+## 想法
+
+**事项（idea item）** — 一个有明确主题的项目或事情，是想法草稿的容器；只有「进行中 / 已完成」两态，由用户手动切换。想法数据属于用户，不挂在任何 Agent 或会话上。
+_避免_：项目、主题、任务（用作容器名时）
+**想法草稿（idea draft）** — 挂在事项下的一条用户原样记录：文字（可空）+ 0～N 张图片 + 首次保存时间（之后编辑不改）。只有用户在「想法」页能写、改、删；Agent 只读。
+_避免_：笔记（知识库术语）、决策记录、想法（不加限定）
+**想法（ideas）** — 侧栏入口与页面（`/ideas`），展示事项列表与每个事项下的想法草稿流；记录想法草稿的唯一入口。
+**复盘** — 用户在普通对话里请 Agent 读某个事项的想法草稿并一起回顾讨论。不是平台功能或按钮，没有专用会话；Agent 通过只读工具在任意会话里随时可读。
 
 ## 权限
 

@@ -153,6 +153,41 @@ class Backtest(Base):
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
+class IdeaItem(Base):
+    """One themed matter that groups the user's idea drafts.
+
+    User-owned data: not tied to any Agent or session. ``status`` is only the
+    user's own label while browsing ("open" / "done").
+    """
+
+    __tablename__ = "idea_items"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    title: Mapped[str] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class IdeaDraft(Base):
+    """One raw thought the user jotted under an idea item.
+
+    ``created_at`` stays at the first save even after edits; ``edited`` only
+    marks that the draft changed since then. Images live on disk under
+    ``data/idea_uploads/<draft_id>/`` and ``images`` lists their file names.
+    """
+
+    __tablename__ = "idea_drafts"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    item_id: Mapped[str] = mapped_column(String(32), index=True)
+    content: Mapped[str] = mapped_column(Text, default="")
+    images: Mapped[list] = mapped_column("images_json", JSON, default=list)
+    edited: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class RunningSession(Base):
     """Per-session row for an active turn or retained background tasks.
 

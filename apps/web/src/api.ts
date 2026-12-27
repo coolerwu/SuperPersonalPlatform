@@ -54,6 +54,9 @@ import type {
   TradeJournalUpdatePayload,
   TranscriptMessage,
   TranscribeResult,
+  IdeaDraft,
+  IdeaItem,
+  IdeaItemDetail,
 } from "./types";
 
 export class ApiError extends Error {
@@ -95,6 +98,12 @@ async function rejectResponse(response: Response, notifyOn401 = true): Promise<n
     unauthorizedHandler?.();
   }
   throw await responseError(response);
+}
+
+async function formRequest<T>(path: string, method: string, form: FormData): Promise<T> {
+  const response = await fetch(path, { method, credentials: "include", body: form });
+  if (!response.ok) await rejectResponse(response);
+  return (await response.json()) as T;
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -761,4 +770,55 @@ export const api = {
     ),
   refreshAllocation: () =>
     request<AllocationSnapshot>("/api/allocation/refresh", { method: "POST" }),
+
+  listIdeaItems: () => request<{ items: IdeaItem[] }>("/api/ideas/items"),
+  createIdeaItem: (title: string) =>
+    request<IdeaItem>("/api/ideas/items", {
+      method: "POST",
+      body: JSON.stringify({ title }),
+    }),
+  getIdeaItem: (itemId: string) =>
+    request<IdeaItemDetail>(`/api/ideas/items/${encodeURIComponent(itemId)}`),
+  updateIdeaItem: (
+    itemId: string,
+    payload: { title?: string; status?: "open" | "done" },
+  ) =>
+    request<IdeaItem>(`/api/ideas/items/${encodeURIComponent(itemId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteIdeaItem: (itemId: string) =>
+    request<{ deleted: boolean }>(`/api/ideas/items/${encodeURIComponent(itemId)}`, {
+      method: "DELETE",
+    }),
+  createIdeaDraft: (itemId: string, content: string, images: File[]) => {
+    const form = new FormData();
+    form.append("content", content);
+    images.forEach((file) => form.append("images", file));
+    return formRequest<IdeaDraft>(
+      `/api/ideas/items/${encodeURIComponent(itemId)}/drafts`,
+      "POST",
+      form,
+    );
+  },
+  updateIdeaDraft: (
+    draftId: string,
+    payload: { content?: string; keepImages?: string[]; images?: File[] },
+  ) => {
+    const form = new FormData();
+    if (payload.content !== undefined) form.append("content", payload.content);
+    if (payload.keepImages !== undefined) {
+      form.append("keep_images", JSON.stringify(payload.keepImages));
+    }
+    (payload.images ?? []).forEach((file) => form.append("images", file));
+    return formRequest<IdeaDraft>(
+      `/api/ideas/drafts/${encodeURIComponent(draftId)}`,
+      "PATCH",
+      form,
+    );
+  },
+  deleteIdeaDraft: (draftId: string) =>
+    request<{ deleted: boolean }>(`/api/ideas/drafts/${encodeURIComponent(draftId)}`, {
+      method: "DELETE",
+    }),
 };

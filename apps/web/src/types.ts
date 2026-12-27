@@ -1239,3 +1239,32 @@ export type AllocationEntryPayload = {
 };
 
 export type AllocationEntryUpdatePayload = Partial<AllocationEntryPayload>;
+
+export type IdeaDraftImage = {
+  name: string;
+  url: string;
+};
+
+export type IdeaDraft = {
+  id: string;
+  item_id: string;
+  content: string;
+  images: IdeaDraftImage[];
+  created_at: string;
+  updated_at: string;
+  edited: boolean;
+};
+
+export type IdeaItem = {
+  id: string;
+  title: string;
+  status: "open" | "done";
+  draft_count: number;
+  last_draft_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type IdeaItemDetail = IdeaItem & {
+  drafts: IdeaDraft[];
+};

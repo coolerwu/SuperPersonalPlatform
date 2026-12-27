@@ -16,7 +16,7 @@ v0 用 deepagents + LangGraph 自建执行核，平台维护 sessions / messages
 
 ## 后果
 
-- 新库的 `app.db` 只剩 `cron_jobs`、`channel_inbounds`、`channel_deliveries`、`backtests`、`running_sessions` 五张表。
+- 新库的 `app.db` 只剩 `cron_jobs`、`channel_inbounds`、`channel_deliveries`、`backtests`、`running_sessions`、`idea_items`、`idea_drafts` 七张表。
 - 上下文压缩后，压缩前的消息不再出现在历史里（`get_session_messages` 只返回压缩点之后的链）。
 - 进程重启后当前流式输出丢失；同进程刷新通过 `current_turn_id` 重放缓冲，同一 turn 内 SSE 断线按事件序号续传。
 - 删除会话前必须原子标记并拒绝新提交，再尽力清理平台产物（截图、投递、渠道绑定）。

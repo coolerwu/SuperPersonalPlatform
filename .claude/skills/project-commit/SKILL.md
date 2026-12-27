@@ -54,7 +54,8 @@ Runtime state lives in `~/.super-personal-platform/`:
 - `data/settings.json` — platform config, including providers, agents, channels,
   knowledge; written atomically with a `.bak` backup.
 - `data/app.db` — SQLite. New installs create only `cron_jobs`,
-  `channel_inbounds`, `channel_deliveries`, `backtests`, `running_sessions`;
+  `channel_inbounds`, `channel_deliveries`, `backtests`, `running_sessions`,
+  `idea_items`, `idea_drafts`;
   upgraded databases keep unused legacy tables.
 - `claude/` — SDK config, user profile `CLAUDE.md`, session transcripts and
   auto memory.
@@ -121,7 +122,7 @@ If the user explicitly asks to deploy v1 on the target machine:
     sessions/messages/runs tables;
   - `instructions` are appended to the Claude Code preset system prompt;
   - the default tool set is Claude Code's own (the runner does not set `tools`);
-  - platform business tools (backtest/market/journal/allocation/chan) are
+  - platform business tools (backtest/market/journal/allocation/chan/ideas) are
     mounted as an in-process `platform` SDK MCP server and appear as
     `mcp__platform_tools__*`; browser tools are served by an in-process `browser`
     SDK MCP server (`mcp__browser__*`, per-session `chat-<id>` tabs, shared

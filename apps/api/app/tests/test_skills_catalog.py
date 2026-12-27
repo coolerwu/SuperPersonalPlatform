@@ -249,4 +249,7 @@ def test_initialization_skills_reference_only_mounted_tools() -> None:
     mounted = set(BUSINESS_TOOL_NAMES)
     assert referenced
     assert referenced <= mounted, referenced - mounted
-    assert mounted <= referenced, mounted - referenced
+    # The idea tools are conversational (any Agent can read drafts in chat)
+    # and deliberately belong to no seed skill; every other business tool
+    # must be documented by a seed template.
+    assert mounted - referenced == {"ideas_list", "ideas_read"}

@@ -11,7 +11,7 @@
 ## 决策
 
 - 平台在进程内用 SDK `create_sdk_mcp_server` 暴露两组工具：
-  - `platform_tools`：19 个业务工具（`mcp__platform_tools__*`），配置 `timeout`（至少 180 秒）与 `disableAutoBackground`，覆盖 `backtest_run` 约 90 秒的等待。
+  - `platform_tools`：21 个业务工具（`mcp__platform_tools__*`，含只读的想法工具 `ideas_list` / `ideas_read`），配置 `timeout`（至少 180 秒）与 `disableAutoBackground`，覆盖 `backtest_run` 约 90 秒的等待。
   - `browser`：13 个浏览器工具（`mcp__browser__*`），复用 venv 的 Playwright + Chromium；每个会话独立 `chat-<id 前缀>` 标签页，共享 `data/browser_state.json` 登录态，懒启动、空闲 300 秒回收、关机时优雅关闭。
   - `knowledge`：15 个知识库工具（`mcp__knowledge__*`，含 `status` 同步状态），按 Agent 配置页的知识库工具开关挂载，只访问知识库镜像目录内的 `.md`/`.txt` 与受支持格式的图片。
 - 插件自带的 MCP 继续并存；集市 `playwright` 插件已卸载，浏览器能力只由平台提供。

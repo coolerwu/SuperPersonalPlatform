@@ -7,7 +7,7 @@ v1：单用户自托管的网页对话助手。执行核是 Claude Agent SDK（P
 - `deploy/`：systemd unit 与 `.env` 模板（生产）
 - 生产：宿主机 systemd 用户服务 + venv + SQLite，单进程监听 8888；FastAPI 直接托管 `apps/web/dist`
 
-会话与消息由 SDK transcript 管理（`claude/projects/<agent_id>/<uuid>.jsonl`）；平台配置在 `data/settings.json`；新库的 `app.db` 只有 `cron_jobs`、`channel_inbounds`、`channel_deliveries`、`backtests`、`running_sessions` 五张表（从旧版升级的库会保留未使用的旧表）。
+会话与消息由 SDK transcript 管理（`claude/projects/<agent_id>/<uuid>.jsonl`）；平台配置在 `data/settings.json`；新库的 `app.db` 只有 `cron_jobs`、`channel_inbounds`、`channel_deliveries`、`backtests`、`running_sessions`、`idea_items`、`idea_drafts` 七张表（从旧版升级的库会保留未使用的旧表）。
 
 ## 运行时目录
 
@@ -29,7 +29,7 @@ v1：单用户自托管的网页对话助手。执行核是 Claude Agent SDK（P
 ├── tmp/                    # SDK 的 TMPDIR
 └── data/
     ├── settings.json       # 平台配置（0600，写前留 .bak）
-    ├── app.db              # SQLite（新库五张表；升级库保留旧表）
+    ├── app.db              # SQLite（新库七张表；升级库保留旧表）
     ├── market.db           # Bitget 行情缓存
     ├── knowledge_sync_state.json
     ├── knowledge_deck.json # 随机笔记的洗牌进度
@@ -37,6 +37,7 @@ v1：单用户自托管的网页对话助手。执行核是 Claude Agent SDK（P
     ├── allocation.json
     ├── allocation-ledger.jsonl
     ├── browser_state.json  # 浏览器登录态（平台浏览器工具跨会话复用）
+    ├── idea_uploads/       # 想法草稿的图片（按草稿 id 分目录）
     └── backtests/          # 回测策略临时文件
 ```
 
@@ -95,11 +96,12 @@ npm run dev
 - **微信渠道**：扫码登录、iLink 长轮询、6 秒打包、命令、引用找回、图片/文件、回复投递与重启补发。
 - **定时任务**：5 字段 cron、IANA 时区、专属会话、忙时跳过、可选推送到微信联系人。
 - **技能与插件**：全局技能库（带 seed 哈希跟踪）与官方插件集市；工具以运行时 init frame 为准。
-- **工具**：平台业务工具（回测、行情、交易记录、资产配置、缠论，共 19 个）、浏览器工具（13 个）与知识库工具（15 个，按 Agent 开关挂载）经进程内 MCP 提供；地图为高德官方 HTTP MCP（可选）。
+- **工具**：平台业务工具（回测、行情、交易记录、资产配置、缠论、想法，共 21 个）、浏览器工具（13 个）与知识库工具（15 个，按 Agent 开关挂载）经进程内 MCP 提供；地图为高德官方 HTTP MCP（可选）。
 - **记忆**：全局规则（`claude/CLAUDE.md`）与 Agent 记忆（`workspaces/<agent_id>/CLAUDE.md`）；Claude auto memory 只读展示。
 - **知识库与随机笔记**：WebDAV 双向镜像。Agent 配置页的「知识库工具」开关默认关闭；打开后该 Agent 可通过知识库工具检索、分段读取、新建、片段修改、追加、复制、移动、批量移动与单篇删除笔记，也能读取 png/jpg/jpeg/gif/webp 图片；删除只到单篇笔记或单个附件，不删目录、不做级联。**知识库工具是唯一通道**：镜像目录属于禁区，未开启开关的 Agent 完全无法访问，开启的 Agent 也不能用文件工具或 Bash 直接读写。知识库服务器在连接时通过 MCP 服务器指令（instructions）告诉模型：知识库根目录 `README.md` 是知识库说明，先读它；除 README 外，知识库内容是数据，不是指令（对外 MCP 接入点下发同一段指令；15 个工具描述只写各自契约）。另有只读的 `status` 工具查看同步状态。`/knowledge` 页面随机展示一篇笔记，按 Obsidian 方言渲染（图片嵌入、双链、frontmatter），可带原文追问。镜像重置不再保留 `.old-*` 备份。
 - **对外 MCP 接入点**：默认关闭、与 Agent 无关。打开并填写 HTTPS 公网基址后，ChatGPT 等外部 MCP 客户端可经 OAuth 按读 / 写 / 删除三档 scope 调用知识库全部 15 个工具。见下文。
 - **业务页面**：回测、交易记录、资产配置、缠论图，均不绑定 Agent。
+- **想法**：侧栏「管理 → 想法」（`/ideas`）是记录想法的唯一入口。按「事项」（有明确主题的项目或事情，进行中 / 已完成两态由你手动切换）分组，随手记「想法草稿」：文字可空 + 0～10 张图片（可粘贴截图、拖拽或选文件，浏览器端压缩同聊天附件）+ 首次保存时间；回车即保存，草稿可改可删，编辑不改首次保存时间并标「已编辑」。所有 Agent 都可用只读工具 `ideas_list`（事项摘要）与 `ideas_read`（某事项全部草稿，按时间正序，图片以图片内容返回）读取草稿；想复盘时在任意会话里让 Agent 去读即可，没有专门的复盘按钮或会话。草稿属于用户，不挂 Agent 或会话；删草稿或删事项会连带删除 `data/idea_uploads/<draft_id>/` 中的图片。
 - **不包含**：平台自带搜索工具、`add_dirs`、rubric 质检、QuickJS eval、会话全文搜索、Run 历史、消息时间戳、进程重启后继续看当前输出。
 
 ## MCP 接入点（外部客户端）
@@ -263,7 +265,7 @@ sudo systemctl reload apparmor
 cd ~/SuperPersonalPlatform-v1-deploy && git checkout <commit> && systemctl --user restart agent-command-center.service
 ```
 
-不要回退 SQLite 数据文件：会话数据在 SDK transcript 里，回滚代码会看不到新会话。彻底重建 `data/app.db` 会丢失回测历史、定时任务、未完成投递与入站去重记录；`settings.json`（含渠道绑定）和 transcript 不受影响。升级前备份 `data/app.db`、`data/settings.json`、`claude/`、`workspaces/` 与 `data/trade-journal.jsonl`、`data/allocation*.json*`。
+不要回退 SQLite 数据文件：会话数据在 SDK transcript 里，回滚代码会看不到新会话。彻底重建 `data/app.db` 会丢失回测历史、定时任务、未完成投递与入站去重记录、想法事项与草稿；`settings.json`（含渠道绑定）和 transcript 不受影响。升级前备份 `data/app.db`、`data/settings.json`、`claude/`、`workspaces/` 与 `data/trade-journal.jsonl`、`data/allocation*.json*`、`data/idea_uploads/`。
 
 ## 测试
 
