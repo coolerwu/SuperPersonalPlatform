@@ -87,7 +87,7 @@ describe("IdeasPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "新建事项" }));
 
     await waitFor(() => expect(api.createIdeaItem).toHaveBeenCalledWith("装修"));
-    expect(await screen.findByText("还没有草稿。写下第一条想法吧。")).toBeTruthy();
+    expect(await screen.findByText("还没有想法草稿。写下第一条想法吧。")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "装修" })).toBeTruthy();
   });
 
@@ -133,10 +133,10 @@ describe("IdeasPage", () => {
       await screen.findByText(`保存于 ${savedAt(created.created_at)}`),
     ).toBeTruthy();
     expect(screen.getByText("先定木地板")).toBeTruthy();
-    expect(screen.getByAltText("草稿图片 abc123def456.png")).toBeTruthy();
+    expect(screen.getByAltText("想法草稿图片 abc123def456.png")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
-    fireEvent.change(screen.getByLabelText("编辑草稿"), {
+    fireEvent.change(screen.getByLabelText("编辑想法草稿"), {
       target: { value: "改过的" },
     });
     fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
@@ -218,6 +218,39 @@ describe("IdeasPage", () => {
         (node) => node.textContent,
       ),
     ).toEqual(["新的一条", "旧的一条"]);
+  });
+
+  it("tells the user when picked images exceed the per-draft limit", async () => {
+    vi.mocked(api.listIdeaItems).mockResolvedValue({ items: [item()] });
+    vi.mocked(api.getIdeaItem).mockResolvedValue({ ...item(), drafts: [] });
+    const { container } = render(<IdeasPage onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: /装修/ }));
+    await screen.findByLabelText("记一条想法草稿");
+
+    const files = Array.from(
+      { length: 11 },
+      (_, index) => new File(["x"], `shot-${index}.png`, { type: "image/png" }),
+    );
+    const input = document.querySelector(
+      ".ideas-composer .ideas-file-input",
+    ) as HTMLInputElement;
+    fireEvent.change(input, { target: { files } });
+
+    expect(await screen.findByText(/最多 10 张图片/)).toBeTruthy();
+    expect(container.querySelectorAll(".ideas-composer .ideas-image-chip").length).toBe(10);
+  });
+
+  it("accepts pasted images on the whole composer card", async () => {
+    vi.mocked(api.listIdeaItems).mockResolvedValue({ items: [item()] });
+    vi.mocked(api.getIdeaItem).mockResolvedValue({ ...item(), drafts: [] });
+    const { container } = render(<IdeasPage onClose={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: /装修/ }));
+    await screen.findByLabelText("记一条想法草稿");
+
+    const card = container.querySelector(".ideas-composer") as HTMLElement;
+    const file = new File(["png"], "pasted.png", { type: "image/png" });
+    fireEvent.paste(card, { clipboardData: { files: [file] } });
+    expect(await screen.findByAltText("pasted.png")).toBeTruthy();
   });
 
   it("toggles the item status", async () => {

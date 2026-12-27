@@ -139,6 +139,10 @@ def test_validation_and_auth(client) -> None:
         == 422
     )
     assert client.patch(f"/api/ideas/items/{item_id}", json={}).status_code == 422
+    assert (
+        client.patch(f"/api/ideas/items/{item_id}", json={"status": None}).status_code
+        == 422
+    )
 
     empty = _draft(client, item_id, "   ")
     assert empty.status_code == 422
@@ -182,3 +186,7 @@ def test_ordering_open_first_then_latest_draft(client) -> None:
     detail = client.get(f"/api/ideas/items/{first['id']}").json()
     assert [draft["content"] for draft in detail["drafts"]] == ["第一条的后续", "先的想法"]
     assert detail["drafts"][0]["created_at"] > detail["drafts"][1]["created_at"]
+
+    empty = _item(client, "空事项")
+    items = client.get("/api/ideas/items").json()["items"]
+    assert [row["id"] for row in items] == [first["id"], empty["id"], second["id"]]

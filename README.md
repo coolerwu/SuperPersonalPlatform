@@ -37,7 +37,7 @@ v1：单用户自托管的网页对话助手。执行核是 Claude Agent SDK（P
     ├── allocation.json
     ├── allocation-ledger.jsonl
     ├── browser_state.json  # 浏览器登录态（平台浏览器工具跨会话复用）
-    ├── idea_uploads/       # 想法草稿的图片（按草稿 id 分目录）
+    ├── idea_uploads/       # 想法草稿的图片（按想法草稿 id 分目录）
     └── backtests/          # 回测策略临时文件
 ```
 
@@ -265,7 +265,7 @@ sudo systemctl reload apparmor
 cd ~/SuperPersonalPlatform-v1-deploy && git checkout <commit> && systemctl --user restart agent-command-center.service
 ```
 
-不要回退 SQLite 数据文件：会话数据在 SDK transcript 里，回滚代码会看不到新会话。彻底重建 `data/app.db` 会丢失回测历史、定时任务、未完成投递与入站去重记录、想法事项与草稿；`settings.json`（含渠道绑定）和 transcript 不受影响。升级前备份 `data/app.db`、`data/settings.json`、`claude/`、`workspaces/` 与 `data/trade-journal.jsonl`、`data/allocation*.json*`、`data/idea_uploads/`。
+不要回退 SQLite 数据文件：会话数据在 SDK transcript 里，回滚代码会看不到新会话。彻底重建 `data/app.db` 会丢失回测历史、定时任务、未完成投递与入站去重记录、想法事项与想法草稿；`settings.json`（含渠道绑定）和 transcript 不受影响。升级前备份 `data/app.db`、`data/settings.json`、`claude/`、`workspaces/` 与 `data/trade-journal.jsonl`、`data/allocation*.json*`、`data/idea_uploads/`。
 
 ## 测试
 

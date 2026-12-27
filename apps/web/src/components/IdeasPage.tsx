@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState, type ClipboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+} from "react";
 
 import { api, errorText } from "../api";
 import { prepareImageForUpload } from "../imageUpload";
@@ -8,6 +15,15 @@ import { ConfirmDialog } from "./ConfirmDialog";
 
 const ITEMS_CACHE_KEY = "ideas:items";
 const MAX_IMAGES = 10;
+const IMAGE_LIMIT_PREFIX = `每条想法草稿最多 ${MAX_IMAGES} 张图片`;
+
+function acceptWithinLimit(
+  used: number,
+  files: File[],
+): { accepted: File[]; dropped: number } {
+  const accepted = files.slice(0, Math.max(0, MAX_IMAGES - used));
+  return { accepted, dropped: files.length - accepted.length };
+}
 
 function formatSavedAt(value: string | null | undefined): string {
   if (!value) return "";
@@ -129,6 +145,20 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
 
   const [itemToDelete, setItemToDelete] = useState<IdeaItem | null>(null);
   const [draftToDelete, setDraftToDelete] = useState<IdeaDraft | null>(null);
+  // Mirrors of the image lists so concurrent async image preparation reads a
+  // fresh count instead of a stale render snapshot.
+  const draftImagesRef = useRef<File[]>([]);
+  const editImagesRef = useRef<File[]>([]);
+
+  function applyDraftImages(next: File[]) {
+    draftImagesRef.current = next;
+    setDraftImages(next);
+  }
+
+  function applyEditImages(next: File[]) {
+    editImagesRef.current = next;
+    setEditNewImages(next);
+  }
 
   const loadItems = useCallback(async () => {
     setItemsLoading(true);
@@ -167,7 +197,7 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
     setDetail(null);
     setEditingId("");
     setDraftText("");
-    setDraftImages([]);
+    applyDraftImages([]);
     setNotice("");
     setError("");
     void loadDetail(itemId);
@@ -210,20 +240,37 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
   async function addDraftImages(raw: FileList | File[] | null | undefined) {
     const files = await prepareImages(raw);
     if (!files.length) return;
-    setDraftImages((current) => [...current, ...files].slice(0, MAX_IMAGES));
+    const current = draftImagesRef.current;
+    const { accepted, dropped } = acceptWithinLimit(current.length, files);
+    if (dropped > 0) {
+      setError(`${IMAGE_LIMIT_PREFIX}，多出的 ${dropped} 张没有加入`);
+    } else {
+      setError((previous) =>
+        previous.startsWith(IMAGE_LIMIT_PREFIX) ? "" : previous,
+      );
+    }
+    if (accepted.length) applyDraftImages([...current, ...accepted]);
   }
 
   async function addEditImages(raw: FileList | File[] | null | undefined) {
     const files = await prepareImages(raw);
     if (!files.length) return;
-    setEditNewImages((current) => {
-      const room = MAX_IMAGES - editKeep.length - current.length;
-      if (room <= 0) return current;
-      return [...current, ...files.slice(0, room)];
-    });
+    const current = editImagesRef.current;
+    const { accepted, dropped } = acceptWithinLimit(
+      editKeep.length + current.length,
+      files,
+    );
+    if (dropped > 0) {
+      setError(`${IMAGE_LIMIT_PREFIX}，多出的 ${dropped} 张没有加入`);
+    } else {
+      setError((previous) =>
+        previous.startsWith(IMAGE_LIMIT_PREFIX) ? "" : previous,
+      );
+    }
+    if (accepted.length) applyEditImages([...current, ...accepted]);
   }
 
-  function handleDraftPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+  function handleDraftPaste(event: ClipboardEvent<HTMLElement>) {
     const files = event.clipboardData.files;
     if (!files || files.length === 0) return;
     event.preventDefault();
@@ -240,7 +287,7 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
     try {
       await api.createIdeaDraft(selectedId, draftText, draftImages);
       setDraftText("");
-      setDraftImages([]);
+      applyDraftImages([]);
       setNotice("已记下");
       await refreshAll(selectedId);
     } catch (exc) {
@@ -254,14 +301,14 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
     setEditingId(draft.id);
     setEditText(draft.content);
     setEditKeep(draft.images.map((image) => image.name));
-    setEditNewImages([]);
+    applyEditImages([]);
     setError("");
   }
 
   async function saveEdit(draft: IdeaDraft) {
     if (!selectedId) return;
     if (!editText.trim() && editKeep.length === 0 && editNewImages.length === 0) {
-      setError("草稿至少要有文字或一张图片");
+      setError("想法草稿至少要有文字或一张图片");
       return;
     }
     setSavingEdit(true);
@@ -272,7 +319,7 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
         images: editNewImages,
       });
       setEditingId("");
-      setNotice("草稿已更新");
+      setNotice("想法草稿已更新");
       await refreshAll(selectedId);
     } catch (exc) {
       setError(errorText(exc));
@@ -287,7 +334,7 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
     if (!draft || !selectedId) return;
     try {
       await api.deleteIdeaDraft(draft.id);
-      setNotice("草稿已删除");
+      setNotice("想法草稿已删除");
       await refreshAll(selectedId);
     } catch (exc) {
       setError(errorText(exc));
@@ -332,7 +379,7 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
         <div>
           <div className="eyebrow">IDEAS</div>
           <h1>想法</h1>
-          <p>把当时冒出来的想法随手记在事项下；Agent 在对话里可以随时读取你的草稿。</p>
+          <p>把当时冒出来的想法随手记在事项下；Agent 在对话里可以随时读取你的想法草稿。</p>
         </div>
         <div className="settings-card-actions">
           <button className="ghost-button" onClick={onClose}>
@@ -396,7 +443,7 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
                         {statusLabel(item.status)}
                       </span>
                       <span className="ideas-item-meta">
-                        {item.draft_count} 条草稿 ·{" "}
+                        {item.draft_count} 条想法草稿 ·{" "}
                         {item.last_draft_at
                           ? `最近记录 ${formatSavedAt(item.last_draft_at)}`
                           : `创建于 ${formatSavedAt(item.created_at)}`}
@@ -436,10 +483,18 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
                   )}
                 </div>
                 {selectedItem && (
-                  <span className="ideas-item-meta">{selectedItem.draft_count} 条草稿</span>
+                  <span className="ideas-item-meta">{selectedItem.draft_count} 条想法草稿</span>
                 )}
               </section>
-              <section className="settings-card ideas-composer">
+              <section
+                className="settings-card ideas-composer"
+                onPaste={handleDraftPaste}
+                onDragOver={(event) => event.preventDefault()}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  void addDraftImages(event.dataTransfer.files);
+                }}
+              >
                 <textarea
                   value={draftText}
                   onChange={(event) => setDraftText(event.target.value)}
@@ -453,12 +508,6 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
                       if (!savingDraft) void saveDraft();
                     }
                   }}
-                  onPaste={handleDraftPaste}
-                  onDragOver={(event) => event.preventDefault()}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    void addDraftImages(event.dataTransfer.files);
-                  }}
                   placeholder="现在想到什么？写一条，回车保存（Shift+Enter 换行，可粘贴或拖入图片）"
                   aria-label="记一条想法草稿"
                   rows={3}
@@ -466,7 +515,9 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
                 <LocalImages
                   files={draftImages}
                   onRemove={(index) =>
-                    setDraftImages((current) => current.filter((_, i) => i !== index))
+                    applyDraftImages(
+                      draftImagesRef.current.filter((_, i) => i !== index),
+                    )
                   }
                 />
                 <div className="ideas-composer-actions">
@@ -482,9 +533,9 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
                 </div>
               </section>
               {detailLoading && !detail ? (
-                <div className="ideas-empty">正在加载草稿…</div>
+                <div className="ideas-empty">正在加载想法草稿…</div>
               ) : detail && detail.drafts.length === 0 ? (
-                <div className="ideas-empty">还没有草稿。写下第一条想法吧。</div>
+                <div className="ideas-empty">还没有想法草稿。写下第一条想法吧。</div>
               ) : (
                 <div className="ideas-draft-list">
                   {(detail?.drafts ?? []).map((draft) => (
@@ -494,7 +545,7 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
                           <textarea
                             value={editText}
                             onChange={(event) => setEditText(event.target.value)}
-                            aria-label="编辑草稿"
+                            aria-label="编辑想法草稿"
                             rows={3}
                           />
                           {editKeep.length > 0 && (
@@ -518,8 +569,8 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
                           <LocalImages
                             files={editNewImages}
                             onRemove={(index) =>
-                              setEditNewImages((current) =>
-                                current.filter((_, i) => i !== index),
+                              applyEditImages(
+                                editImagesRef.current.filter((_, i) => i !== index),
                               )
                             }
                           />
@@ -583,7 +634,7 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
                                 >
                                   <img
                                     src={image.url}
-                                    alt={`草稿图片 ${image.name}`}
+                                    alt={`想法草稿图片 ${image.name}`}
                                     loading="lazy"
                                   />
                                 </a>
@@ -605,7 +656,7 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
         title="删除这个事项？"
         description={
           itemToDelete
-            ? `「${itemToDelete.title}」连同它的 ${itemToDelete.draft_count} 条草稿和图片都会永久删除。`
+            ? `「${itemToDelete.title}」连同它的 ${itemToDelete.draft_count} 条想法草稿和图片都会永久删除。`
             : undefined
         }
         confirmLabel="删除"
@@ -615,7 +666,7 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
       />
       <ConfirmDialog
         open={draftToDelete !== null}
-        title="删除这条草稿？"
+        title="删除这条想法草稿？"
         description="文字和图片都会永久删除。"
         confirmLabel="删除"
         danger

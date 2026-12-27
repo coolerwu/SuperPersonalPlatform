@@ -67,7 +67,7 @@ async def test_ideas_list_returns_item_summaries() -> None:
     assert "装修" in text
     assert item["id"] in text
     assert "进行中" in text
-    assert "草稿 1 条" in text
+    assert "想法草稿 1 条" in text
     assert "先定地板" not in text
 
 

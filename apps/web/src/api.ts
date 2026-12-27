@@ -779,10 +779,7 @@ export const api = {
     }),
   getIdeaItem: (itemId: string) =>
     request<IdeaItemDetail>(`/api/ideas/items/${encodeURIComponent(itemId)}`),
-  updateIdeaItem: (
-    itemId: string,
-    payload: { title?: string; status?: "open" | "done" },
-  ) =>
+  updateIdeaItem: (itemId: string, payload: { status: "open" | "done" }) =>
     request<IdeaItem>(`/api/ideas/items/${encodeURIComponent(itemId)}`, {
       method: "PATCH",
       body: JSON.stringify(payload),

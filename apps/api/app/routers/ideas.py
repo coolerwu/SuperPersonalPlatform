@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -8,6 +9,8 @@ from fastapi.responses import FileResponse
 from app.auth import require_auth
 from app.schemas import IdeaItemCreate, IdeaItemUpdate
 from app.services import ideas
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/ideas",
@@ -21,6 +24,7 @@ def _http_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=404, detail=str(exc))
     if isinstance(exc, ideas.IdeasError):
         return HTTPException(status_code=422, detail=str(exc))
+    logger.exception("ideas request failed")
     return HTTPException(status_code=500, detail="想法操作失败")
 
 
@@ -72,7 +76,11 @@ async def get_item(item_id: str) -> dict:
 
 @router.patch("/items/{item_id}")
 async def update_item(item_id: str, payload: IdeaItemUpdate) -> dict:
-    changes = payload.model_dump(exclude_unset=True)
+    changes = {
+        key: value
+        for key, value in payload.model_dump(exclude_unset=True).items()
+        if value is not None
+    }
     if not changes:
         raise HTTPException(status_code=422, detail="没有要修改的字段")
     try:
