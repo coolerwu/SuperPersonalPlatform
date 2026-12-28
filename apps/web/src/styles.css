@@ -8367,18 +8367,11 @@ details.run-trace-subagent.history {
 }
 
 /* Ideas */
-.ideas-topbar {
-  flex: 0 0 auto;
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  padding: 12px max(clamp(18px, 4vw, 42px), calc((100% - 760px) / 2));
-}
 .ideas-scroll {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 0 16px 96px;
+  padding: 20px 16px 96px;
 }
 .ideas-lane {
   max-width: 760px;

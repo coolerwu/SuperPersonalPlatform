@@ -398,7 +398,7 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("provider");
   const [lastFeaturesView, setLastFeaturesView] = useState<View>(() => {
     const start = initialRoute?.view ?? "chat";
-    return isFeaturesView(start) ? start : "backtest";
+    return isFeaturesView(start) ? start : "ideas";
   });
   const [focusSignal, setFocusSignal] = useState(0);
   const [newAgentOpen, setNewAgentOpen] = useState(false);
@@ -3449,7 +3449,7 @@ export default function App() {
           }}
         />
       ) : view === "ideas" ? (
-        <IdeasPage onClose={() => openView("chat")} />
+        <IdeasPage />
       ) : view === "skills" ? (
         <SkillsPage
           skills={skills}

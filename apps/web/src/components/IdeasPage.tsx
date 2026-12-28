@@ -81,7 +81,7 @@ async function prepareImages(raw: FileList | File[] | null | undefined): Promise
   return prepared;
 }
 
-export function IdeasPage({ onClose }: { onClose: () => void }) {
+export function IdeasPage() {
   const [items, setItems] = useState<IdeaItem[]>(
     () => peekPageCache<IdeaItem[]>(ITEMS_CACHE_KEY) ?? [],
   );
@@ -438,11 +438,6 @@ export function IdeasPage({ onClose }: { onClose: () => void }) {
 
   return (
     <main className="knowledge-page ideas-page">
-      <header className="ideas-topbar">
-        <button className="ghost-button" onClick={onClose}>
-          返回对话
-        </button>
-      </header>
       <div className="ideas-scroll">
         <div className="ideas-lane">
           {error && (

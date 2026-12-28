@@ -175,9 +175,10 @@ describe("IdeasPage", () => {
     vi.mocked(api.createIdeaItem).mockResolvedValue(item());
     vi.mocked(api.getIdeaItem).mockResolvedValue({ ...item(), drafts: [] });
 
-    render(<IdeasPage onClose={() => {}} />);
+    render(<IdeasPage />);
     expect(await screen.findByText(/还没有事项/)).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "想法" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "返回对话" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "＋ 新事项" }));
     fireEvent.change(screen.getByLabelText("新事项标题"), {
@@ -216,7 +217,7 @@ describe("IdeasPage", () => {
     vi.mocked(api.createIdeaDraft).mockResolvedValue(created);
     vi.mocked(api.updateIdeaDraft).mockResolvedValue({ ...created, edited: true });
 
-    const { container } = render(<IdeasPage onClose={() => {}} />);
+    const { container } = render(<IdeasPage />);
     const composer = (await screen.findByLabelText(
       "记一条想法草稿",
     )) as HTMLTextAreaElement;
@@ -270,7 +271,7 @@ describe("IdeasPage", () => {
     vi.mocked(api.deleteIdeaDraft).mockResolvedValue({ deleted: true });
     vi.mocked(api.deleteIdeaItem).mockResolvedValue({ deleted: true });
 
-    render(<IdeasPage onClose={() => {}} />);
+    render(<IdeasPage />);
     expect(await screen.findByText("先定地板")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
@@ -323,7 +324,7 @@ describe("IdeasPage", () => {
           },
     );
 
-    const { container } = render(<IdeasPage onClose={() => {}} />);
+    const { container } = render(<IdeasPage />);
     await waitFor(() =>
       expect(container.querySelectorAll(".ideas-chip-title").length).toBe(2),
     );
@@ -352,7 +353,7 @@ describe("IdeasPage", () => {
   it("tells the user when picked images exceed the per-draft limit", async () => {
     vi.mocked(api.listIdeaItems).mockResolvedValue({ items: [item()] });
     vi.mocked(api.getIdeaItem).mockResolvedValue({ ...item(), drafts: [] });
-    const { container } = render(<IdeasPage onClose={() => {}} />);
+    const { container } = render(<IdeasPage />);
     await screen.findByLabelText("记一条想法草稿");
 
     const files = Array.from(
@@ -375,7 +376,7 @@ describe("IdeasPage", () => {
   it("accepts pasted images on the whole composer card", async () => {
     vi.mocked(api.listIdeaItems).mockResolvedValue({ items: [item()] });
     vi.mocked(api.getIdeaItem).mockResolvedValue({ ...item(), drafts: [] });
-    const { container } = render(<IdeasPage onClose={() => {}} />);
+    const { container } = render(<IdeasPage />);
     await screen.findByLabelText("记一条想法草稿");
 
     const card = container.querySelector(".ideas-composer") as HTMLElement;
@@ -389,7 +390,7 @@ describe("IdeasPage", () => {
     vi.mocked(api.getIdeaItem).mockResolvedValue(detail());
     vi.mocked(api.updateIdeaItem).mockResolvedValue(item({ status: "done" }));
 
-    render(<IdeasPage onClose={() => {}} />);
+    render(<IdeasPage />);
     fireEvent.click(await screen.findByRole("button", { name: "标记已完成" }));
     await waitFor(() =>
       expect(api.updateIdeaItem).toHaveBeenCalledWith("item-1", { status: "done" }),
@@ -407,7 +408,7 @@ describe("IdeasPage", () => {
       item({ title: "装修第二版" }),
     );
 
-    render(<IdeasPage onClose={() => {}} />);
+    render(<IdeasPage />);
     await screen.findByRole("heading", { name: "装修" });
     fireEvent.click(screen.getByRole("button", { name: "改名" }));
     const input = screen.getByLabelText("事项标题") as HTMLInputElement;
@@ -443,7 +444,7 @@ describe("IdeasPage", () => {
       }),
     );
 
-    render(<IdeasPage onClose={() => {}} />);
+    render(<IdeasPage />);
     const thumb = await screen.findByRole("button", {
       name: "放大查看图片 abc.png",
     });
@@ -472,7 +473,7 @@ describe("IdeasPage", () => {
       }),
     );
 
-    const { container } = render(<IdeasPage onClose={() => {}} />);
+    const { container } = render(<IdeasPage />);
     await waitFor(() =>
       expect(container.querySelector(".ideas-entry .markdown strong")).toBeTruthy(),
     );
@@ -488,7 +489,7 @@ describe("IdeasPage", () => {
     vi.mocked(api.getIdeaItem).mockResolvedValue({ ...item(), drafts: [] });
     vi.mocked(api.createIdeaDraft).mockResolvedValue(draft({ content: "x" }));
 
-    const { container } = render(<IdeasPage onClose={() => {}} />);
+    const { container } = render(<IdeasPage />);
     const composer = (await screen.findByLabelText(
       "记一条想法草稿",
     )) as HTMLTextAreaElement;
@@ -527,7 +528,7 @@ describe("IdeasPage", () => {
     vi.mocked(api.createIdeaDraft).mockResolvedValue(draft({ content: "x" }));
     vi.mocked(api.updateIdeaDraft).mockResolvedValue(draft({ edited: true }));
 
-    render(<IdeasPage onClose={() => {}} />);
+    render(<IdeasPage />);
     const composer = (await screen.findByLabelText(
       "记一条想法草稿",
     )) as HTMLTextAreaElement;
@@ -558,7 +559,7 @@ describe("IdeasPage", () => {
     vi.mocked(api.listIdeaItems).mockResolvedValue({ items: [item()] });
     vi.mocked(api.getIdeaItem).mockResolvedValue(detail());
 
-    render(<IdeasPage onClose={() => {}} />);
+    render(<IdeasPage />);
     await screen.findByText("先定地板");
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
     const editor = (await screen.findByLabelText(
@@ -584,7 +585,7 @@ describe("IdeasPage", () => {
     });
     const nowSpy = vi.spyOn(Date, "now");
 
-    render(<IdeasPage onClose={() => {}} />);
+    render(<IdeasPage />);
     const composer = (await screen.findByLabelText(
       "记一条想法草稿",
     )) as HTMLTextAreaElement;
@@ -626,7 +627,7 @@ describe("IdeasPage", () => {
     vi.mocked(api.listIdeaItems).mockResolvedValue({ items: [item()] });
     vi.mocked(api.getIdeaItem).mockResolvedValue({ ...item(), drafts: [] });
 
-    render(<IdeasPage onClose={() => {}} />);
+    render(<IdeasPage />);
     await screen.findByLabelText("记一条想法草稿");
     await waitFor(() => expect(api.getAsrConfig).toHaveBeenCalled());
     expect(screen.queryByLabelText("语音转文字")).toBeNull();
