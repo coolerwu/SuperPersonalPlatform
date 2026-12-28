@@ -283,13 +283,20 @@ async def create_item(title: str) -> dict[str, Any]:
         return await _item_summary(session, item)
 
 
-async def update_item(item_id: str, *, status: str | None = None) -> dict[str, Any]:
+async def update_item(
+    item_id: str, *, status: str | None = None, title: str | None = None
+) -> dict[str, Any]:
     async with SessionLocal() as session:
         item = await session.get(IdeaItem, item_id)
         if item is None:
             raise IdeaItemNotFound("事项不存在")
-        if status is not None:
-            item.status = _clean_status(status)
+        # Validate before mutating so a rejected update leaves the row intact.
+        clean_title = _clean_title(title) if title is not None else None
+        clean_status = _clean_status(status) if status is not None else None
+        if clean_title is not None:
+            item.title = clean_title
+        if clean_status is not None:
+            item.status = clean_status
         item.updated_at = utcnow()
         await session.commit()
         await session.refresh(item)

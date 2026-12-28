@@ -190,3 +190,90 @@ def test_ordering_open_first_then_latest_draft(client) -> None:
     empty = _item(client, "空事项")
     items = client.get("/api/ideas/items").json()["items"]
     assert [row["id"] for row in items] == [first["id"], empty["id"], second["id"]]
+
+
+def test_item_rename_and_validation(client) -> None:
+    item = _item(client, "装修")
+    item_id = item["id"]
+    _draft(client, item_id, "先定地板")
+
+    renamed = client.patch(
+        f"/api/ideas/items/{item_id}", json={"title": "  装修第二版  "}
+    )
+    assert renamed.status_code == 200, renamed.text
+    body = renamed.json()
+    assert body["title"] == "装修第二版"
+    assert body["status"] == "open"
+    assert body["draft_count"] == 1
+
+    both = client.patch(
+        f"/api/ideas/items/{item_id}", json={"title": "完工", "status": "done"}
+    )
+    assert both.status_code == 200, both.text
+    assert both.json()["title"] == "完工"
+    assert both.json()["status"] == "done"
+
+    listed = client.get("/api/ideas/items").json()["items"]
+    assert listed[0]["title"] == "完工"
+    detail = client.get(f"/api/ideas/items/{item_id}").json()
+    assert detail["title"] == "完工"
+    assert [draft["content"] for draft in detail["drafts"]] == ["先定地板"]
+
+    assert (
+        client.patch(f"/api/ideas/items/{item_id}", json={"title": "   "}).status_code
+        == 422
+    )
+    assert (
+        client.patch(f"/api/ideas/items/{item_id}", json={"title": ""}).status_code
+        == 422
+    )
+    assert (
+        client.patch(
+            f"/api/ideas/items/{item_id}", json={"title": "x" * 201}
+        ).status_code
+        == 422
+    )
+    assert (
+        client.patch(f"/api/ideas/items/{item_id}", json={"title": None}).status_code
+        == 422
+    )
+    assert (
+        client.patch("/api/ideas/items/missing", json={"title": "x"}).status_code
+        == 404
+    )
+    # Missing items win over title validation.
+    assert (
+        client.patch(
+            "/api/ideas/items/missing", json={"title": "   "}
+        ).status_code
+        == 404
+    )
+    # Rejected updates leave the item untouched.
+    assert client.get(f"/api/ideas/items/{item_id}").json()["title"] == "完工"
+
+
+def test_draft_content_stores_markdown_source_verbatim(client) -> None:
+    item_id = _item(client, "Markdown")["id"]
+    source = (
+        "## 改版方向\n\n"
+        "- **加粗** 和 *斜体* 与 `行内代码`\n"
+        "- [x] 待办\n\n"
+        "```ts\nconst hello = \"markdown\";\n```\n\n"
+        "| 部位 | 现状 |\n| --- | --- |\n| 输入框 | textarea |\n\n"
+        "> 引用\n\n$$\\int_0^1 x^2 dx$$\n"
+    )
+    created = _draft(client, item_id, source)
+    assert created.status_code == 201, created.text
+    assert created.json()["content"] == source
+
+    detail = client.get(f"/api/ideas/items/{item_id}").json()
+    assert detail["drafts"][0]["content"] == source
+
+    draft_id = created.json()["id"]
+    edited_source = source + "\n补一句 **原样**。"
+    edited = client.patch(
+        f"/api/ideas/drafts/{draft_id}", data={"content": edited_source}
+    )
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["content"] == edited_source
+    assert edited.json()["edited"] is True

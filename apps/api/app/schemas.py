@@ -686,4 +686,5 @@ class IdeaItemCreate(BaseModel):
 
 
 class IdeaItemUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
     status: Literal["open", "done"] | None = None

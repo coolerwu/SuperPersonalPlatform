@@ -12,6 +12,12 @@ import {
 } from "react";
 
 import { api, errorText } from "../api";
+import {
+  VOICE_MAX_SECONDS,
+  VOICE_MESSAGES,
+  VOICE_MIME_CANDIDATES,
+  voiceClock,
+} from "../voiceInput";
 import type {
   Attachment,
   ContextUsage,
@@ -561,7 +567,7 @@ export function ChatPanel(props: ChatPanelProps) {
     const seconds = (Date.now() - voiceStartedAtRef.current) / 1000;
     if (seconds < 0.5) {
       setVoiceStatus("idle");
-      setVoiceNotice("录音太短，请重试");
+      setVoiceNotice(VOICE_MESSAGES.tooShort);
       return;
     }
     const type = mimeType || "audio/webm";
@@ -573,13 +579,15 @@ export function ChatPanel(props: ChatPanelProps) {
     const file = new File(chunks, `recording.${extension}`, { type });
     setVoiceStatus("transcribing");
     setVoiceNotice(
-      voiceLimitRef.current ? "已到 2 分钟上限，正在转写…" : "正在转写…",
+      voiceLimitRef.current
+        ? VOICE_MESSAGES.limitTranscribing
+        : VOICE_MESSAGES.transcribing,
     );
     try {
       const result = await api.transcribeAudio(file);
       const text = result.text.trim();
       if (!text) {
-        setVoiceNotice("没有识别到语音内容");
+        setVoiceNotice(VOICE_MESSAGES.emptyResult);
         return;
       }
       const target = voiceTargetRef.current;
@@ -599,7 +607,7 @@ export function ChatPanel(props: ChatPanelProps) {
         onDraftAppendRef.current(target, text);
         textareaRef.current?.focus();
         setVoiceNotice(
-          voiceLimitRef.current ? "已到 2 分钟上限，文字已放入输入框" : "",
+          voiceLimitRef.current ? VOICE_MESSAGES.limitAppended : "",
         );
       }
     } catch (exc) {
@@ -615,7 +623,7 @@ export function ChatPanel(props: ChatPanelProps) {
     if (action === "limit") {
       voiceLimitRef.current = true;
       voiceActionRef.current = "draft";
-      setVoiceNotice("已到 2 分钟上限，正在转写…");
+      setVoiceNotice(VOICE_MESSAGES.limitTranscribing);
     } else {
       voiceActionRef.current = action;
     }
@@ -641,7 +649,7 @@ export function ChatPanel(props: ChatPanelProps) {
       !navigator.mediaDevices?.getUserMedia ||
       typeof MediaRecorder === "undefined"
     ) {
-      setVoiceNotice("当前浏览器无法录音");
+      setVoiceNotice(VOICE_MESSAGES.unsupported);
       return;
     }
     setVoiceNotice("");
@@ -683,13 +691,9 @@ export function ChatPanel(props: ChatPanelProps) {
       } catch {
         // The waveform is cosmetic; recording still works without it.
       }
-      const candidates = [
-        "audio/webm;codecs=opus",
-        "audio/ogg;codecs=opus",
-        "audio/mp4",
-      ];
       const mimeType =
-        candidates.find((item) => MediaRecorder.isTypeSupported(item)) ?? "";
+        VOICE_MIME_CANDIDATES.find((item) => MediaRecorder.isTypeSupported(item)) ??
+        "";
       const recorder = mimeType
         ? new MediaRecorder(stream, { mimeType })
         : new MediaRecorder(stream);
@@ -711,18 +715,13 @@ export function ChatPanel(props: ChatPanelProps) {
           (Date.now() - voiceStartedAtRef.current) / 1000,
         );
         setVoiceSeconds(seconds);
-        if (seconds >= 120) stopVoiceRecording("limit");
+        if (seconds >= VOICE_MAX_SECONDS) stopVoiceRecording("limit");
       }, 500);
     } catch {
       releaseVoiceStream();
       setVoiceStatus("idle");
-      setVoiceNotice("无法访问麦克风，请检查浏览器权限");
+      setVoiceNotice(VOICE_MESSAGES.microphoneDenied);
     }
-  }
-
-  function voiceClock(seconds: number) {
-    const minutes = Math.floor(seconds / 60);
-    return `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
   }
 
   return (
@@ -1109,7 +1108,7 @@ export function ChatPanel(props: ChatPanelProps) {
           {voiceStatus === "transcribing" && (
             <div className="composer-voice-loading" role="status">
               <span className="composer-voice-spinner" aria-hidden="true" />
-              <span>{voiceNotice || "正在转写…"}</span>
+              <span>{voiceNotice || VOICE_MESSAGES.transcribing}</span>
             </div>
           )}
           <textarea

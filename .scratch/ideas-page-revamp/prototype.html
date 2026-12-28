@@ -1,0 +1,1381 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>想法页改版 · 视觉原型（PROTOTYPE）</title>
+<!--
+  PROTOTYPE — 一次性视觉原型（票据 02），不进正式代码、不做持久化。
+
+  问题：新版想法页「长什么样」？三个结构不同的变体，用 ?variant=A|B|C 切换
+  （底部悬浮条或 ←/→ 键）：
+    A 双栏工作台 — 左事项列表常驻 + 右侧当前事项的输入框与想法草稿流
+    B 单列专注流 — 顶部事项胶囊切换，单列杂志式纵向流，时间在左侧轨道
+    C 看板 + 抽屉 — 进行中/已完成两栏事项卡片（含最新想法草稿预览），点开右侧抽屉
+
+  模拟已定交互：CodeMirror 风格源码编辑器（着色 overlay + 自动增高、约半屏封顶）、
+  工具栏插入 Markdown 语法、预览切换（聊天同款 Markdown 渲染）、语音转文字状态
+  （录音计时 → 正在转写 → 追加文字）、图片灯箱、事项改名、状态切换、新建事项。
+  状态全在内存里，刷新即重置。
+-->
+<style>
+:root {
+  color-scheme: light;
+  --bg: #e9edf3;
+  --bg-soft: #f3f5f9;
+  --panel: #f7f8fb;
+  --panel-2: #f1f3f8;
+  --panel-3: #ecf0f6;
+  --border: rgba(26, 30, 38, 0.09);
+  --border-strong: rgba(26, 30, 38, 0.16);
+  --text: #1a1e26;
+  --muted: #5b6472;
+  --faint: #77818e;
+  --accent: #5b4bf0;
+  --accent-strong: #4a3ae0;
+  --accent-soft: rgba(122, 108, 255, 0.1);
+  --accent-rgb: 122 108 255;
+  --ink-rgb: 26 30 38;
+  --info: #2563eb;
+  --danger: #dc2626;
+  --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
+  --ok: #15803d;
+  --ok-ink: #166534;
+  --ok-soft: #f0fdf4;
+  --shadow-sm: 0 1px 2px rgb(var(--ink-rgb) / 0.05);
+  --shadow-md: 0 18px 44px rgb(var(--ink-rgb) / 0.1);
+  --shadow-lg: 0 26px 70px rgb(var(--ink-rgb) / 0.18);
+  font-family: Inter, "SF Pro Text", "PingFang SC", "Microsoft YaHei", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  color: var(--text);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background:
+    radial-gradient(1100px 700px at 12% -6%, rgba(15, 181, 166, 0.2), transparent 60%),
+    radial-gradient(1000px 680px at 92% 4%, rgba(122, 108, 255, 0.16), transparent 58%),
+    radial-gradient(900px 620px at 58% 104%, rgba(255, 170, 120, 0.16), transparent 62%),
+    linear-gradient(160deg, #eef1f7 0%, #e9edf3 55%, #e6ebf2 100%);
+  color: var(--text);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+#app { height: 100%; }
+button { font-family: inherit; cursor: pointer; }
+::selection { background: rgb(var(--accent-rgb) / 0.2); }
+input.text-input {
+  height: 34px; padding: 0 11px; border-radius: 10px; border: 1px solid var(--border-strong);
+  background: #fff; font-size: 13.5px; color: var(--text); outline: none; min-width: 0;
+}
+input.text-input:focus { border-color: rgb(var(--accent-rgb) / 0.6); box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.12); }
+
+.app-shell { display: flex; height: 100%; overflow: hidden; }
+
+/* ---------- mock sidebar（真实应用外壳，三个变体共用） ---------- */
+.side {
+  width: 272px; flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px;
+  padding: 14px 12px; border-right: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.55); backdrop-filter: blur(18px); overflow: auto;
+}
+.side-agent {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 12px;
+  background: var(--panel); border: 1px solid var(--border); font-size: 12.5px; color: var(--muted);
+}
+.side-agent .spark { color: var(--accent); }
+.side-agent .chev { margin-left: auto; color: var(--faint); }
+.side-new {
+  display: flex; align-items: center; gap: 8px; padding: 9px 12px; border-radius: 12px;
+  border: 1px solid var(--border); background: #fff; font-size: 13.5px; font-weight: 600; color: var(--text);
+  box-shadow: var(--shadow-sm); cursor: default;
+}
+.side-new .plus { color: var(--accent); }
+.side-group-label {
+  font-size: 10.5px; letter-spacing: 0.08em; color: var(--faint); text-transform: uppercase;
+  padding: 10px 10px 2px; font-weight: 600;
+}
+.side-session {
+  padding: 8px 10px; border-radius: 10px; color: var(--muted); font-size: 13px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.side-session.active { background: var(--panel); border: 1px solid var(--border); color: var(--text); }
+.side-action {
+  display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px;
+  font-size: 13.5px; color: var(--text);
+}
+.side-action.active { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+
+.ideas-main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+/* ---------- shared bits ---------- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 34px; padding: 0 14px; border-radius: 10px; font-size: 13px; font-weight: 600;
+  border: 1px solid var(--border-strong); background: transparent; color: var(--text);
+}
+.btn:hover { background: var(--panel-2); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { background: var(--accent-strong); }
+.btn.ghost { border-color: var(--border); }
+.btn.danger { color: var(--danger); border-color: var(--danger-border); background: var(--danger-soft); }
+.btn.small { height: 28px; padding: 0 10px; font-size: 12px; border-radius: 8px; }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btn:disabled:hover { background: transparent; }
+.btn.primary:disabled:hover { background: var(--accent); }
+
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: 0 0 auto; }
+.status-dot.done { background: var(--faint); }
+.pill { font-size: 11.5px; padding: 2px 9px; border-radius: 999px; border: 1px solid; white-space: nowrap; }
+.pill.open { background: var(--ok-soft); color: var(--ok-ink); border-color: #bbf7d0; }
+.pill.done { background: var(--panel-2); color: var(--muted); border-color: var(--border); }
+
+.empty-hint {
+  padding: 18px; border: 1px dashed var(--border-strong); border-radius: 14px;
+  color: var(--faint); font-size: 13px; text-align: center; background: rgba(255, 255, 255, 0.4);
+}
+.dim { color: var(--faint); }
+.spacer { flex: 1; }
+
+.detail-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.detail-head h2 { margin: 0; font-size: 22px; letter-spacing: -0.01em; }
+.detail-head .head-actions { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+.rename-form { display: flex; gap: 6px; align-items: center; }
+.rename-form input { min-width: 200px; font-size: 15px; font-weight: 600; }
+
+/* ---------- composer（源码编辑器 + 工具栏 + 语音） ---------- */
+.composer {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+  box-shadow: var(--shadow-sm); padding: 10px; display: flex; flex-direction: column; gap: 8px;
+}
+.composer-toolbar { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; }
+.tool-btn {
+  height: 28px; min-width: 28px; padding: 0 8px; border-radius: 8px; border: 0; background: transparent;
+  color: var(--muted); font-size: 12.5px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center;
+}
+.tool-btn:hover { background: var(--panel-3); color: var(--text); }
+.tool-btn.on { background: var(--accent-soft); color: var(--accent-strong); }
+.tool-sep { width: 1px; height: 16px; background: var(--border); margin: 0 4px; }
+.composer-preview { padding: 10px 12px; border: 1px dashed var(--border-strong); border-radius: 12px; background: #fff; min-height: 76px; max-height: 50vh; overflow: auto; }
+.composer-foot { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.foot-btn {
+  height: 30px; padding: 0 10px; border-radius: 9px; border: 0; background: transparent; color: var(--muted);
+  font-size: 12.5px; display: inline-flex; align-items: center; gap: 5px; cursor: pointer;
+}
+.foot-btn:hover { background: var(--panel-3); color: var(--text); }
+.foot-btn.rec { color: var(--danger); background: var(--danger-soft); }
+.foot-btn:disabled { opacity: 0.55; cursor: default; }
+.kbd-hint { font-size: 11px; color: var(--faint); margin-right: 2px; }
+
+.editor { position: relative; border-radius: 12px; background: #fff; border: 1px solid var(--border-strong); }
+.editor:focus-within { border-color: rgb(var(--accent-rgb) / 0.55); box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.12); }
+.editor-hl, .editor-input {
+  margin: 0; padding: 12px 14px; border: 0;
+  font: 13.5px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, "PingFang SC", monospace;
+  white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; letter-spacing: 0; tab-size: 2;
+}
+.editor-hl { position: absolute; inset: 0; overflow: hidden; pointer-events: none; color: var(--text); max-height: 50vh; }
+.editor-input {
+  display: block; width: 100%; min-height: 64px; max-height: 50vh; overflow-y: auto; resize: none;
+  outline: none; background: transparent; color: transparent; caret-color: var(--text);
+}
+.editor-input::placeholder { color: var(--faint); }
+.hl-head { color: #4a3ae0; font-weight: 700; }
+.hl-fence { color: var(--faint); }
+.hl-code { color: #0f766e; }
+.hl-marker { color: #b45309; font-weight: 700; }
+.hl-quote { color: #64748b; }
+.hl-inline { color: #be185d; background: rgba(190, 24, 93, 0.07); border-radius: 4px; }
+.hl-bold { font-weight: 800; }
+.hl-em { font-style: italic; }
+.hl-link { color: #2563eb; text-decoration: underline; }
+
+.att-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip { position: relative; width: 74px; height: 74px; border-radius: 12px; overflow: hidden; border: 1px solid var(--border); }
+.chip img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.chip button {
+  position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border-radius: 50%;
+  background: rgba(20, 23, 30, 0.72); color: #fff; border: 0; font-size: 12px; line-height: 1; padding: 0;
+}
+.voice-bar {
+  display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 12px;
+  background: #fff; border: 1px solid var(--border); font-size: 12.5px; color: var(--muted);
+}
+.voice-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); animation: pulse 1.2s infinite; }
+.voice-wave { display: flex; align-items: center; gap: 2.5px; height: 16px; }
+.voice-wave i { width: 2.5px; height: 4px; border-radius: 2px; background: var(--accent); animation: wave 900ms ease-in-out infinite; }
+.voice-wave i:nth-child(2) { animation-delay: 0.12s; }
+.voice-wave i:nth-child(3) { animation-delay: 0.24s; }
+.voice-wave i:nth-child(4) { animation-delay: 0.36s; }
+.voice-wave i:nth-child(5) { animation-delay: 0.48s; }
+.voice-time { font-variant-numeric: tabular-nums; color: var(--text); font-weight: 600; }
+.voice-hint { margin-left: auto; font-size: 11.5px; color: var(--faint); }
+.spinner {
+  width: 12px; height: 12px; border: 2px solid var(--border-strong); border-top-color: var(--accent);
+  border-radius: 50%; animation: spin 0.8s linear infinite;
+}
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@keyframes wave { 0%, 100% { height: 4px; } 50% { height: 14px; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- markdown rendering（聊天同款外观） ---------- */
+.md { font-size: 14px; line-height: 1.7; color: var(--text); overflow-wrap: anywhere; }
+.md > :first-child { margin-top: 0; }
+.md > :last-child { margin-bottom: 0; }
+.md h2 { font-size: 17px; margin: 14px 0 6px; letter-spacing: -0.01em; }
+.md h3 { font-size: 15px; margin: 12px 0 4px; }
+.md h4 { font-size: 14px; margin: 10px 0 4px; }
+.md p { margin: 8px 0; }
+.md ul, .md ol { margin: 6px 0; padding-left: 22px; }
+.md li { margin: 3px 0; }
+.md ul.task-list { list-style: none; padding-left: 2px; }
+.task-box {
+  display: inline-flex; width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid var(--border-strong);
+  align-items: center; justify-content: center; font-size: 10px; vertical-align: -2px; background: #fff; margin-right: 4px;
+}
+.task-box.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.md code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; background: rgba(91, 75, 240, 0.08); padding: 1px 5px; border-radius: 5px; }
+.md blockquote { margin: 8px 0; padding: 7px 12px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 8px 8px 0; color: var(--muted); }
+.md table { border-collapse: collapse; margin: 8px 0; font-size: 13px; }
+.md th, .md td { border: 1px solid var(--border-strong); padding: 5px 10px; text-align: left; }
+.md th { background: var(--panel-2); }
+.md a { color: var(--info); }
+.md hr { border: 0; border-top: 1px solid var(--border); margin: 12px 0; }
+.code-block { border-radius: 12px; overflow: hidden; border: 1px solid var(--border); background: #171b22; color: #e6e9f2; margin: 10px 0; }
+.code-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 12px; background: rgba(255, 255, 255, 0.06); font-size: 11.5px; color: #9aa3b5; }
+.code-copy { border: 0; background: transparent; color: #c9d0e0; font-size: 11.5px; padding: 2px 6px; border-radius: 6px; }
+.code-copy:hover { background: rgba(255, 255, 255, 0.1); }
+.code-block pre { margin: 0; padding: 10px 12px; overflow-x: auto; font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.math-block {
+  margin: 10px 0; padding: 10px 14px; border-radius: 10px; background: var(--panel-2);
+  font-family: "STIX Two Math", Georgia, serif; font-style: italic; text-align: center; color: #374151;
+}
+
+/* ---------- drafts（卡片样式，A 与 C 抽屉用） ---------- */
+.drafts { display: flex; flex-direction: column; gap: 12px; }
+.draft {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px;
+  display: flex; flex-direction: column; gap: 10px; box-shadow: var(--shadow-sm);
+}
+.draft.editing { background: #fff; border-color: rgb(var(--accent-rgb) / 0.35); }
+.draft.editing .composer { background: transparent; border: 0; box-shadow: none; padding: 0; }
+.draft-head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--faint); }
+.draft-head time { color: var(--faint); }
+.edited { font-size: 10.5px; border: 1px solid var(--border-strong); color: var(--muted); border-radius: 999px; padding: 1px 7px; }
+.icon-btn { border: 0; background: transparent; color: var(--faint); font-size: 12px; padding: 3px 7px; border-radius: 7px; }
+.icon-btn:hover { background: var(--panel-3); color: var(--text); }
+.icon-btn.danger:hover { color: var(--danger); background: var(--danger-soft); }
+.thumbs { display: flex; gap: 10px; flex-wrap: wrap; }
+.thumb { width: 110px; height: 110px; border-radius: 14px; overflow: hidden; border: 1px solid var(--border); padding: 0; background: none; display: block; }
+button.thumb { cursor: zoom-in; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+button.thumb:hover { box-shadow: var(--shadow-md); }
+
+/* ---------- Variant A · 双栏工作台 ---------- */
+.vA { display: grid; grid-template-columns: 300px 1fr; height: 100%; min-height: 0; }
+.vA-list {
+  display: flex; flex-direction: column; gap: 8px; padding: 20px 14px; overflow: auto;
+  border-right: 1px solid var(--border); background: rgba(255, 255, 255, 0.35);
+}
+.vA-list h1 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+.vA-list .sub { margin: 4px 0 6px; font-size: 12px; color: var(--muted); }
+.new-item { display: flex; gap: 6px; }
+.new-item input { flex: 1; }
+.group-title { font-size: 11.5px; color: var(--faint); letter-spacing: 0.06em; margin: 10px 4px 0; display: flex; justify-content: space-between; }
+.item-row {
+  display: flex; flex-direction: column; gap: 3px; width: 100%; text-align: left;
+  padding: 10px 12px; border-radius: 12px; border: 1px solid transparent; background: transparent;
+  cursor: pointer; position: relative;
+}
+.item-row:hover { background: var(--panel); }
+.item-row.active { background: #fff; border-color: var(--border); box-shadow: var(--shadow-sm); }
+.item-row.active::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: var(--accent); }
+.item-row .t { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 7px; }
+.item-row .t .tt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-row .m { font-size: 11.5px; color: var(--faint); padding-left: 15px; }
+.item-row .rename-form { margin-top: 6px; }
+.item-row .rename-form input { height: 28px; font-size: 12.5px; flex: 1; min-width: 0; }
+.vA-detail { overflow: auto; padding: 24px clamp(18px, 4vw, 48px) 120px; }
+.detail-inner { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+
+/* ---------- Variant B · 单列专注流 ---------- */
+.vB { height: 100%; overflow: auto; padding: 26px clamp(16px, 4vw, 40px) 120px; }
+.vB-inner { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+.vB-head h1 { margin: 0; font-size: 24px; letter-spacing: -0.02em; }
+.vB-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.chips { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.chip-item {
+  border: 1px solid var(--border); background: rgba(255, 255, 255, 0.6); border-radius: 999px;
+  padding: 6px 13px; font-size: 13px; color: var(--muted); display: inline-flex; gap: 7px; align-items: center;
+}
+.chip-item:hover { border-color: var(--border-strong); color: var(--text); }
+.chip-item.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.chip-item.active .status-dot { background: #fff; }
+.chip-item .c { opacity: 0.65; font-size: 11.5px; }
+.chip-add { border-style: dashed; color: var(--faint); background: transparent; }
+.vB-new, .vC-new { display: flex; gap: 6px; }
+.vB-new input, .vC-new input { flex: 1; max-width: 320px; }
+.feed { display: flex; flex-direction: column; }
+.feed-entry { display: grid; grid-template-columns: 64px 1fr; gap: 16px; padding: 18px 0; border-top: 1px dashed var(--border-strong); }
+.feed-entry:first-child { border-top: 0; }
+.feed-rail { font-size: 11.5px; color: var(--faint); display: flex; flex-direction: column; gap: 2px; text-align: right; padding-top: 3px; }
+.feed-rail .d { font-weight: 700; color: var(--muted); }
+.feed-body { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.feed-tools { display: flex; gap: 4px; opacity: 0; transition: opacity 0.12s; }
+.feed-entry:hover .feed-tools, .feed-entry:focus-within .feed-tools { opacity: 1; }
+.feed-entry.editing .composer { background: #fff; }
+@media (max-width: 640px) {
+  .feed-entry { grid-template-columns: 1fr; gap: 6px; }
+  .feed-rail { flex-direction: row; gap: 8px; text-align: left; }
+}
+
+/* ---------- Variant C · 看板 + 抽屉 ---------- */
+.vC { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+.vC-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; padding: 20px clamp(18px, 4vw, 40px) 12px; }
+.vC-head h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+.vC-head p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.vC-new { padding: 0 clamp(18px, 4vw, 40px) 10px; }
+.board {
+  flex: 1; overflow: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 18px;
+  padding: 4px clamp(18px, 4vw, 40px) 110px; align-items: start;
+}
+.board-col {
+  display: flex; flex-direction: column; gap: 12px; background: rgba(255, 255, 255, 0.35);
+  border: 1px solid var(--border); border-radius: 18px; padding: 12px; min-height: 140px;
+}
+.board-col.done { background: rgba(255, 255, 255, 0.2); }
+.board-col h3 { margin: 2px 4px 4px; font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.board-col h3 .n { font-size: 11px; background: var(--panel-2); border-radius: 999px; padding: 1px 8px; color: var(--faint); font-weight: 600; }
+.icard {
+  background: #fff; border: 1px solid var(--border); border-radius: 16px; padding: 14px;
+  display: flex; flex-direction: column; gap: 8px; cursor: pointer; box-shadow: var(--shadow-sm);
+  transition: box-shadow 0.15s, transform 0.15s;
+}
+.icard:hover { box-shadow: var(--shadow-md); transform: translateY(-1px); }
+.icard .t { font-weight: 650; font-size: 14.5px; display: flex; align-items: center; gap: 8px; }
+.icard .m { font-size: 11.5px; color: var(--faint); padding-left: 16px; }
+.icard .preview { max-height: 118px; overflow: hidden; position: relative; font-size: 13px; padding-left: 16px; }
+.icard .preview::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: linear-gradient(transparent, #fff); }
+.icard .thumbs { margin-top: 2px; padding-left: 16px; }
+.icard .thumb { width: 64px; height: 64px; border-radius: 10px; }
+@media (max-width: 820px) { .board { grid-template-columns: 1fr; } }
+.drawer-backdrop { position: fixed; inset: 0; background: rgba(20, 23, 30, 0.34); backdrop-filter: blur(2px); z-index: 40; display: flex; justify-content: flex-end; }
+.drawer {
+  width: min(640px, 100vw); height: 100%; background: var(--bg-soft); box-shadow: var(--shadow-lg);
+  overflow: auto; padding: 0 22px 120px; display: flex; flex-direction: column; gap: 14px; animation: slideIn 0.22s ease;
+}
+.drawer-top { position: sticky; top: 0; background: var(--bg-soft); padding: 20px 0 10px; z-index: 1; }
+@keyframes slideIn { from { transform: translateX(26px); opacity: 0.6; } to { transform: none; opacity: 1; } }
+
+/* ---------- lightbox ---------- */
+.lightbox { position: fixed; inset: 0; background: rgba(12, 14, 19, 0.82); z-index: 80; display: flex; align-items: center; justify-content: center; padding: 32px; cursor: zoom-out; animation: fade 0.15s; }
+.lightbox img { max-width: 100%; max-height: 100%; border-radius: 12px; box-shadow: var(--shadow-lg); }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* ---------- prototype switcher（底部悬浮条，明显不属于页面设计） ---------- */
+.proto-switch {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 100;
+  display: flex; align-items: center; gap: 6px; background: #171b22; color: #fff;
+  padding: 7px 9px; border-radius: 999px; box-shadow: 0 12px 34px rgba(0, 0, 0, 0.28);
+  font-size: 12.5px; user-select: none;
+}
+.proto-switch .tag { background: var(--accent); border-radius: 999px; padding: 2px 8px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; margin-left: 2px; }
+.proto-switch button { width: 26px; height: 26px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.12); color: #fff; font-size: 15px; line-height: 1; padding: 0; }
+.proto-switch button:hover { background: rgba(255, 255, 255, 0.22); }
+.proto-switch .lab { min-width: 140px; text-align: center; font-weight: 600; }
+
+@media (max-width: 900px) {
+  .side { display: none; }
+  .vA { grid-template-columns: 1fr; }
+  .vA-list { border-right: 0; border-bottom: 1px solid var(--border); max-height: 44vh; }
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+'use strict';
+
+/* ================= utilities ================= */
+function esc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function pad2(n) { return String(n).padStart(2, '0'); }
+function fullTime(iso) {
+  var d = new Date(iso);
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+}
+function shortTime(iso) {
+  var d = new Date(iso);
+  return pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+}
+function dayLabel(iso) { var d = new Date(iso); return pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+function hmLabel(iso) { var d = new Date(iso); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+function fmtClock(sec) { return Math.floor(sec / 60) + ':' + pad2(sec % 60); }
+
+function shot(label, c1, c2, c3) {
+  var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420" viewBox="0 0 640 420">' +
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="' + c1 + '"/><stop offset="1" stop-color="' + c2 + '"/></linearGradient></defs>' +
+    '<rect width="640" height="420" fill="url(#g)"/>' +
+    '<rect x="40" y="44" width="320" height="54" rx="14" fill="rgba(255,255,255,.85)"/>' +
+    '<rect x="40" y="118" width="560" height="12" rx="6" fill="rgba(255,255,255,.55)"/>' +
+    '<rect x="40" y="146" width="460" height="12" rx="6" fill="rgba(255,255,255,.45)"/>' +
+    '<rect x="40" y="174" width="520" height="12" rx="6" fill="rgba(255,255,255,.4)"/>' +
+    '<rect x="40" y="230" width="260" height="150" rx="18" fill="' + (c3 || 'rgba(255,255,255,.28)') + '"/>' +
+    '<rect x="330" y="230" width="270" height="150" rx="18" fill="rgba(255,255,255,.2)"/>' +
+    '<text x="60" y="79" font-family="PingFang SC, Microsoft YaHei, sans-serif" font-size="26" font-weight="700" fill="#1a1e26">' + label + '</text>' +
+    '</svg>';
+  return 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg);
+}
+
+/* ================= markdown (render + editor highlight) ================= */
+function inlineMd(s) {
+  s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+  s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+  s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
+  return s;
+}
+function splitRow(line) {
+  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(function (c) { return c.trim(); });
+}
+function mathBlock(s) { return '<div class="math-block">' + esc(s) + '</div>'; }
+
+function renderMarkdown(src) {
+  var lines = String(src == null ? '' : src).replace(/\r\n?/g, '\n').split('\n');
+  var out = [], i = 0;
+  while (i < lines.length) {
+    var line = lines[i];
+    if (/^```/.test(line)) {
+      var lang = line.slice(3).trim(), buf = [];
+      i++;
+      while (i < lines.length && !/^```/.test(lines[i])) { buf.push(lines[i]); i++; }
+      i++;
+      out.push('<div class="code-block"><div class="code-head"><span>' + esc(lang || 'code') + '</span>' +
+        '<button type="button" class="code-copy" data-action="copy-code">复制</button></div>' +
+        '<pre><code>' + esc(buf.join('\n')) + '</code></pre></div>');
+      continue;
+    }
+    if (/^\$\$/.test(line)) {
+      var first = line.replace(/^\$\$/, '');
+      if (/\$\$\s*$/.test(first) && first.replace(/\$\$\s*$/, '').trim()) {
+        out.push(mathBlock(first.replace(/\$\$\s*$/, '').trim())); i++; continue;
+      }
+      var mbuf = [first]; i++;
+      while (i < lines.length && !/\$\$\s*$/.test(lines[i])) { mbuf.push(lines[i]); i++; }
+      if (i < lines.length) { mbuf.push(lines[i].replace(/\$\$\s*$/, '')); i++; }
+      out.push(mathBlock(mbuf.join('\n').trim())); continue;
+    }
+    if (/^\s*$/.test(line)) { i++; continue; }
+    if (/^#{1,6}\s/.test(line)) {
+      var hm = /^(#{1,6})\s+(.*)$/.exec(line), lvl = Math.min(hm[1].length + 1, 4);
+      out.push('<h' + lvl + '>' + inlineMd(esc(hm[2])) + '</h' + lvl + '>'); i++; continue;
+    }
+    if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) { out.push('<hr>'); i++; continue; }
+    if (/^\s*>/.test(line)) {
+      var qbuf = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) { qbuf.push(inlineMd(esc(lines[i].replace(/^\s*>\s?/, '')))); i++; }
+      out.push('<blockquote>' + qbuf.join('<br>') + '</blockquote>'); continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+      var head = splitRow(line); i += 2; var rows = [];
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { rows.push(splitRow(lines[i])); i++; }
+      out.push('<table><thead><tr>' + head.map(function (c) { return '<th>' + inlineMd(esc(c)) + '</th>'; }).join('') +
+        '</tr></thead><tbody>' + rows.map(function (r) {
+          return '<tr>' + r.map(function (c) { return '<td>' + inlineMd(esc(c)) + '</td>'; }).join('') + '</tr>';
+        }).join('') + '</tbody></table>');
+      continue;
+    }
+    if (/^\s*([-*+]|\d+\.)\s/.test(line)) {
+      var ordered = /^\s*\d+\.\s/.test(line), items = [], hasTask = false;
+      while (i < lines.length && /^\s*([-*+]|\d+\.)\s/.test(lines[i])) {
+        var lm = /^\s*(?:[-*+]|\d+\.)\s+(.*)$/.exec(lines[i]), body = lm[1];
+        var tm = /^\[([ xX])\]\s+(.*)$/.exec(body);
+        if (tm) {
+          hasTask = true;
+          var on = tm[1].toLowerCase() === 'x';
+          body = '<span class="task-box' + (on ? ' on' : '') + '">' + (on ? '✓' : '') + '</span>' + inlineMd(esc(tm[2]));
+        } else {
+          body = inlineMd(esc(body));
+        }
+        items.push('<li>' + body + '</li>'); i++;
+      }
+      var tag = ordered ? 'ol' : 'ul';
+      out.push('<' + tag + (hasTask ? ' class="task-list"' : '') + '>' + items.join('') + '</' + tag + '>');
+      continue;
+    }
+    var pbuf = [];
+    while (i < lines.length && !/^\s*$/.test(lines[i]) && !/^(```|\$\$|#{1,6}\s|\s*>|\s*(?:[-*+]|\d+\.)\s|\s*\|)/.test(lines[i])) {
+      pbuf.push(inlineMd(esc(lines[i]))); i++;
+    }
+    out.push('<p>' + pbuf.join('<br>') + '</p>');
+  }
+  return out.join('\n');
+}
+
+function inlineHl(line) {
+  line = line.replace(/`([^`]+)`/g, '<span class="hl-inline">`$1`</span>');
+  line = line.replace(/\*\*([^*]+)\*\*/g, '<span class="hl-bold">$1</span>');
+  line = line.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<span class="hl-em">$2</span>');
+  line = line.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<span class="hl-link">[$1]($2)</span>');
+  return line;
+}
+function mdHighlight(src) {
+  var lines = String(src == null ? '' : src).replace(/\r\n?/g, '\n').split('\n');
+  var inFence = false, out = [];
+  for (var k = 0; k < lines.length; k++) {
+    var raw = lines[k];
+    if (/^```/.test(raw)) { inFence = !inFence; out.push('<span class="hl-fence">' + esc(raw) + '</span>'); continue; }
+    if (inFence) { out.push('<span class="hl-code">' + esc(raw) + '</span>'); continue; }
+    var line = esc(raw);
+    if (/^#{1,6}\s/.test(raw)) { out.push('<span class="hl-head">' + inlineHl(line) + '</span>'); continue; }
+    if (/^\s*>/.test(raw)) { out.push('<span class="hl-quote">' + inlineHl(line) + '</span>'); continue; }
+    if (/^\s*([-*+]|\d+\.)\s/.test(raw)) {
+      line = line.replace(/^(\s*)([-*+]|\d+\.)/, '$1<span class="hl-marker">$2</span>');
+      out.push(inlineHl(line)); continue;
+    }
+    out.push(inlineHl(line));
+  }
+  return out.join('\n');
+}
+
+/* ================= state & seed data ================= */
+function freshComposer() { return { text: '', preview: false, images: [], voice: { state: 'idle', seconds: 0 } }; }
+
+var state = {
+  variant: 'A',
+  selectedId: 'i1',
+  openItemId: null,
+  editingId: '',
+  renamingId: '',
+  renameText: '',
+  creatingItem: false,
+  newItemTitle: '',
+  asrEnabled: true,
+  lightbox: null,
+  composers: { 'new': freshComposer(), edit: freshComposer() },
+  items: [
+    {
+      id: 'i1', title: '想法页改版', status: 'open', createdAt: '2026-12-26T10:00:00+08:00',
+      drafts: [
+        {
+          id: 'd11', createdAt: '2026-12-28T09:12:00+08:00', edited: false,
+          content: [
+            '想法页现在录入太素了。',
+            '',
+            '## 改版方向',
+            '',
+            '- 输入框换成 **Markdown 源码编辑器**（CodeMirror 6），工具栏点一下插入语法',
+            '- 想法草稿按 Markdown 渲染，表格、代码块都能看',
+            '- 语音转文字：说话直接进输入框',
+            '',
+            '```ts',
+            'const hello = "markdown";',
+            'console.log(hello);',
+            '```',
+            '',
+            '> 保存的是 Markdown 源文原样，不是富文本。'
+          ].join('\n'),
+          images: [{ name: '输入框草图.png', url: shot('输入框草图', '#6d5ef5', '#38bdf8', 'rgba(255,255,255,.35)') }]
+        },
+        {
+          id: 'd12', createdAt: '2026-12-27T21:40:00+08:00', edited: true,
+          content: [
+            '先把最丑的部分排个序：',
+            '',
+            '| 部位 | 现状 | 目标 |',
+            '| --- | --- | --- |',
+            '| 输入框 | 纯 textarea | 源码着色 + 工具栏 |',
+            '| 想法草稿 | 纯文本 | Markdown 渲染 |',
+            '',
+            '还要做的：',
+            '- [x] 范围收敛',
+            '- [x] Markdown 形态',
+            '- [ ] 视觉方向',
+            '- [ ] 写规格'
+          ].join('\n'),
+          images: []
+        }
+      ]
+    },
+    {
+      id: 'i2', title: '缠论复盘工具', status: 'open', createdAt: '2026-12-20T09:30:00+08:00',
+      drafts: [
+        {
+          id: 'd21', createdAt: '2026-12-25T15:02:00+08:00', edited: false,
+          content: '复盘的时候想把当时的想法直接拉出来对照，**不总结、不改写**。\n\n`ideas_read` 返回原文 + 图片就行。',
+          images: []
+        },
+        {
+          id: 'd22', createdAt: '2026-12-24T22:18:00+08:00', edited: false, content: '',
+          images: [
+            { name: '走势截图-1.png', url: shot('走势截图 1', '#fb923c', '#f43f5e') },
+            { name: '走势截图-2.png', url: shot('走势截图 2', '#22c55e', '#0ea5e9') }
+          ]
+        }
+      ]
+    },
+    {
+      id: 'i3', title: '微信记账', status: 'open', createdAt: '2026-12-18T08:00:00+08:00',
+      drafts: [
+        {
+          id: 'd31', createdAt: '2026-12-19T11:26:00+08:00', edited: false,
+          content: '微信里记完账自动归类，别再手工抄到表格里。\n\n- 金额、商户、分类\n- 月底汇总一次\n\n单回车就能换行，想法草稿里也保持聊天那种\n轻松分段的感觉。',
+          images: []
+        }
+      ]
+    },
+    { id: 'i4', title: '周末爬山', status: 'open', createdAt: '2026-12-22T19:10:00+08:00', drafts: [] },
+    {
+      id: 'i5', title: '读完《被讨厌的勇气》', status: 'done', createdAt: '2026-12-10T14:00:00+08:00',
+      drafts: [
+        {
+          id: 'd51', createdAt: '2026-12-12T22:05:00+08:00', edited: false,
+          content: '> 一切烦恼都来自人际关系。\n\n课题分离：分清楚**这是谁的课题**，不替别人做决定，也不让别人替自己做。\n\n$$\\int_0^1 x^2 dx = \\tfrac{1}{3}$$',
+          images: []
+        }
+      ]
+    }
+  ]
+};
+
+function sortedDrafts(item) {
+  return item.drafts.slice().sort(function (a, b) { return new Date(b.createdAt) - new Date(a.createdAt); });
+}
+function lastDraftAt(item) {
+  if (!item.drafts.length) return 0;
+  return Math.max.apply(null, item.drafts.map(function (d) { return +new Date(d.createdAt); }));
+}
+function sortedItems() {
+  return state.items.slice().sort(function (a, b) {
+    if (a.status !== b.status) return a.status === 'open' ? -1 : 1;
+    var la = lastDraftAt(a), lb = lastDraftAt(b);
+    if ((la === 0) !== (lb === 0)) return la === 0 ? 1 : -1;
+    if (la !== lb) return lb - la;
+    return +new Date(b.createdAt) - +new Date(a.createdAt);
+  });
+}
+function currentItem() {
+  var found = state.items.find(function (i) { return i.id === state.selectedId; });
+  if (found) return found;
+  return sortedItems()[0] || null;
+}
+function findDraft(id) {
+  for (var i = 0; i < state.items.length; i++) {
+    var d = state.items[i].drafts.find(function (x) { return x.id === id; });
+    if (d) return { item: state.items[i], draft: d };
+  }
+  return null;
+}
+function itemMeta(item) {
+  var ds = sortedDrafts(item);
+  if (ds.length) return ds.length + ' 条想法草稿 · 最近记录 ' + shortTime(ds[0].createdAt);
+  return '创建于 ' + shortTime(item.createdAt);
+}
+
+/* ================= icons ================= */
+var MIC_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>';
+function iconSvg(paths) {
+  return '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
+}
+var BULB_SVG = iconSvg('<path d="M9 18h6"/><path d="M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.5 1.1 1.3 1.1 2.1V16h5v-.1c0-.8.4-1.6 1.1-2.1A6 6 0 0 0 12 3z"/>');
+var NOTE_SVG = iconSvg('<path d="M6 3h9l3 3v15H6z"/><path d="M9 8h6"/><path d="M9 12h6"/><path d="M9 16h4"/>');
+var BOOK_SVG = iconSvg('<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M8 7h8"/>');
+var GEAR_SVG = iconSvg('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/>');
+
+function sidebarHTML() {
+  return '<aside class="side">' +
+    '<div class="side-agent"><span class="spark">✦</span> Agent 工作台 · default <span class="chev">▾</span></div>' +
+    '<div class="side-new"><span class="plus">＋</span> 新建会话</div>' +
+    '<div class="side-group-label">会话</div>' +
+    '<div class="side-session">想法页改版讨论</div>' +
+    '<div class="side-session">缠论复盘</div>' +
+    '<div class="side-session">微信记账自动化</div>' +
+    '<div class="side-group-label">管理</div>' +
+    '<div class="side-action active">' + BULB_SVG + '<span>想法</span></div>' +
+    '<div class="side-action">' + NOTE_SVG + '<span>随机笔记</span></div>' +
+    '<div class="side-action">' + BOOK_SVG + '<span>知识库</span></div>' +
+    '<div class="side-action">' + GEAR_SVG + '<span>配置</span></div>' +
+    '</aside>';
+}
+
+/* ================= composer & draft builders ================= */
+function toolbarBtn(kind, op, label, title) {
+  return '<button type="button" class="tool-btn" data-action="md" data-md="' + op + '" data-composer="' + kind + '" title="' + title + '">' + label + '</button>';
+}
+function composerHTML(kind, opts) {
+  var c = state.composers[kind];
+  var v = c.voice;
+  var busy = v.state !== 'idle';
+  var canSave = !busy && (c.text.trim().length > 0 || c.images.length > 0);
+  var placeholder = opts.placeholder || '现在想到什么？写点 Markdown，或点「语音」说话转文字…';
+  var editorHtml = c.preview
+    ? '<div class="md composer-preview">' + (c.text.trim() ? renderMarkdown(c.text) : '<p class="dim">（还没有内容）</p>') + '</div>'
+    : '<div class="editor" data-editor="' + kind + '">' +
+        '<pre class="editor-hl" aria-hidden="true">' + mdHighlight(c.text) + '<br></pre>' +
+        '<textarea class="editor-input" data-input="' + kind + '" placeholder="' + placeholder + '" spellcheck="false" aria-label="想法草稿输入" rows="1">' + esc(c.text) + '</textarea>' +
+      '</div>';
+  var chips = c.images.length
+    ? '<div class="att-row">' + c.images.map(function (img, idx) {
+        return '<div class="chip"><img src="' + img.url + '" alt="' + esc(img.name) + '">' +
+          '<button type="button" data-action="remove-chip" data-composer="' + kind + '" data-index="' + idx + '" aria-label="移除图片">×</button></div>';
+      }).join('') + '</div>'
+    : '';
+  var voiceBar = '';
+  if (v.state === 'recording') {
+    voiceBar = '<div class="voice-bar"><span class="voice-dot"></span>' +
+      '<span class="voice-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>' +
+      '<span class="voice-time" data-voice-time="' + kind + '">' + fmtClock(v.seconds) + ' / 2:00</span>' +
+      '<span class="voice-hint">正在录音，再点一次停止并转写</span></div>';
+  } else if (v.state === 'transcribing') {
+    voiceBar = '<div class="voice-bar"><span class="spinner" aria-hidden="true"></span><span>正在转写…</span></div>';
+  }
+  var micBtn = state.asrEnabled
+    ? '<button type="button" class="foot-btn ' + (v.state === 'recording' ? 'rec' : '') + '" data-action="voice" data-composer="' + kind + '" ' +
+      (v.state === 'transcribing' ? 'disabled' : '') + '>' + MIC_SVG + ' ' +
+      (v.state === 'recording' ? '停止并转写' : v.state === 'transcribing' ? '转写中…' : '语音') + '</button>'
+    : '';
+  return '<section class="composer" data-composer-wrap="' + kind + '">' +
+    '<div class="composer-toolbar">' +
+      toolbarBtn(kind, 'heading', 'H', '标题') +
+      '<span class="tool-sep"></span>' +
+      toolbarBtn(kind, 'bold', '<b>B</b>', '加粗') +
+      toolbarBtn(kind, 'italic', '<i>I</i>', '斜体') +
+      '<span class="tool-sep"></span>' +
+      toolbarBtn(kind, 'list', '列表', '无序列表') +
+      toolbarBtn(kind, 'todo', '待办', '待办事项') +
+      toolbarBtn(kind, 'code', '代码', '行内代码 / 代码块') +
+      toolbarBtn(kind, 'quote', '引用', '引用') +
+      toolbarBtn(kind, 'link', '链接', '链接') +
+      '<span class="spacer"></span>' +
+      '<button type="button" class="tool-btn ' + (c.preview ? 'on' : '') + '" data-action="toggle-preview" data-composer="' + kind + '">' + (c.preview ? '继续编辑' : '预览') + '</button>' +
+    '</div>' +
+    editorHtml +
+    chips +
+    voiceBar +
+    '<div class="composer-foot">' +
+      '<label class="foot-btn">＋ 添加图片<input type="file" accept="image/*" multiple hidden data-file="' + kind + '"></label>' +
+      micBtn +
+      '<span class="spacer"></span>' +
+      (opts.cancel ? '<button type="button" class="btn ghost small" data-action="cancel-edit">取消</button>' : '') +
+      '<span class="kbd-hint">⌘/Ctrl + Enter 保存</span>' +
+      '<button type="button" class="btn primary small" data-action="' + opts.saveAction + '" ' + (canSave ? '' : 'disabled') + '>' + opts.saveLabel + '</button>' +
+    '</div>' +
+  '</section>';
+}
+
+function renameFormHTML(item) {
+  return '<form class="rename-form" data-form="rename-item" data-id="' + item.id + '">' +
+    '<input class="text-input" data-input="rename" value="' + esc(state.renameText) + '" maxlength="200" aria-label="事项标题">' +
+    '<button class="btn small primary" type="submit">保存</button></form>';
+}
+function detailHeadHTML(item, opts) {
+  opts = opts || {};
+  var renaming = state.renamingId === item.id;
+  return '<div class="detail-head">' +
+    (renaming ? renameFormHTML(item) : '<h2>' + esc(item.title) + '</h2>') +
+    '<span class="pill ' + item.status + '">' + (item.status === 'done' ? '已完成' : '进行中') + '</span>' +
+    '<span class="head-actions">' +
+      (!renaming ? '<button type="button" class="btn ghost small" data-action="start-rename" data-id="' + item.id + '">改名</button>' : '') +
+      '<button type="button" class="btn ghost small" data-action="toggle-status" data-id="' + item.id + '">' + (item.status === 'done' ? '重新打开' : '标记已完成') + '</button>' +
+      '<button type="button" class="btn danger small" data-action="delete-item" data-id="' + item.id + '">删除事项</button>' +
+      (opts.closeBtn ? '<button type="button" class="icon-btn" data-action="close-drawer" aria-label="关闭抽屉">✕</button>' : '') +
+    '</span></div>';
+}
+
+function draftThumbs(draft) {
+  if (!draft.images.length) return '';
+  return '<div class="thumbs">' + draft.images.map(function (img) {
+    return '<button type="button" class="thumb" data-action="lightbox" data-src="' + img.url + '" aria-label="放大查看图片">' +
+      '<img src="' + img.url + '" alt="' + esc(img.name) + '"></button>';
+  }).join('') + '</div>';
+}
+function editComposerBlock() {
+  return composerHTML('edit', { saveAction: 'save-edit', saveLabel: '保存修改', cancel: true, placeholder: '编辑这条想法草稿…' });
+}
+function draftCardHTML(draft) {
+  if (state.editingId === draft.id) return '<article class="draft editing">' + editComposerBlock() + '</article>';
+  return '<article class="draft">' +
+    '<header class="draft-head"><time>保存于 ' + fullTime(draft.createdAt) + '</time>' +
+      (draft.edited ? '<span class="edited">已编辑</span>' : '') +
+      '<span class="spacer"></span>' +
+      '<button type="button" class="icon-btn" data-action="edit-draft" data-id="' + draft.id + '">编辑</button>' +
+      '<button type="button" class="icon-btn danger" data-action="delete-draft" data-id="' + draft.id + '">删除</button>' +
+    '</header>' +
+    (draft.content.trim() ? '<div class="md">' + renderMarkdown(draft.content) + '</div>' : '') +
+    draftThumbs(draft) +
+  '</article>';
+}
+function feedEntryHTML(draft) {
+  if (state.editingId === draft.id) {
+    return '<div class="feed-entry editing"><div class="feed-rail"></div><div class="feed-body">' + editComposerBlock() + '</div></div>';
+  }
+  return '<article class="feed-entry">' +
+    '<div class="feed-rail"><span class="d">' + dayLabel(draft.createdAt) + '</span><time>' + hmLabel(draft.createdAt) + '</time>' +
+      (draft.edited ? '<span class="edited">已编辑</span>' : '') + '</div>' +
+    '<div class="feed-body">' +
+      (draft.content.trim() ? '<div class="md">' + renderMarkdown(draft.content) + '</div>' : '') +
+      draftThumbs(draft) +
+      '<div class="feed-tools">' +
+        '<button type="button" class="icon-btn" data-action="edit-draft" data-id="' + draft.id + '">编辑</button>' +
+        '<button type="button" class="icon-btn danger" data-action="delete-draft" data-id="' + draft.id + '">删除</button>' +
+      '</div>' +
+    '</div>' +
+  '</article>';
+}
+function draftsSectionHTML(item) {
+  var ds = sortedDrafts(item);
+  if (!ds.length) return '<div class="empty-hint">还没有想法草稿。写下第一条想法吧。</div>';
+  return '<div class="drafts">' + ds.map(draftCardHTML).join('') + '</div>';
+}
+
+/* ================= variants ================= */
+function itemRowHTML(item, active) {
+  var renaming = state.renamingId === item.id;
+  return '<div class="item-row ' + (active ? 'active' : '') + '" role="button" tabindex="0" data-action="select-item" data-id="' + item.id + '">' +
+    '<div class="t"><span class="status-dot ' + item.status + '"></span><span class="tt">' + esc(item.title) + '</span></div>' +
+    '<div class="m">' + (renaming ? '' : itemMeta(item)) + '</div>' +
+    (renaming ? renameFormHTML(item) : '') +
+  '</div>';
+}
+
+function renderVariantA() {
+  var item = currentItem();
+  var open = sortedItems().filter(function (i) { return i.status === 'open'; });
+  var done = sortedItems().filter(function (i) { return i.status === 'done'; });
+  var list = '<aside class="vA-list" data-scroll="vA-list">' +
+    '<div><h1>想法</h1><p class="sub">把当时冒出来的想法随手记在事项下</p></div>' +
+    '<form class="new-item" data-form="new-item">' +
+      '<input class="text-input" data-input="new-item-title" placeholder="新建事项…" value="' + esc(state.newItemTitle) + '" maxlength="200" aria-label="事项标题">' +
+      '<button class="btn primary small" type="submit">新建</button>' +
+    '</form>' +
+    (open.length ? '<div class="group-title"><span>进行中</span><span>' + open.length + '</span></div>' + open.map(function (i) { return itemRowHTML(i, !!item && i.id === item.id); }).join('') : '') +
+    (done.length ? '<div class="group-title"><span>已完成</span><span>' + done.length + '</span></div>' + done.map(function (i) { return itemRowHTML(i, !!item && i.id === item.id); }).join('') : '') +
+    (!open.length && !done.length ? '<div class="empty-hint">还没有事项。</div>' : '') +
+  '</aside>';
+  var detail = item
+    ? '<section class="vA-detail" data-scroll="vA-detail"><div class="detail-inner">' +
+        detailHeadHTML(item) +
+        composerHTML('new', { saveAction: 'save-draft', saveLabel: '保存' }) +
+        draftsSectionHTML(item) +
+      '</div></section>'
+    : '<section class="vA-detail"><div class="detail-inner"><div class="empty-hint">新建一个事项，开始记下当时的想法。</div></div></section>';
+  return '<div class="vA">' + list + detail + '</div>';
+}
+
+function renderVariantB() {
+  var item = currentItem();
+  var all = sortedItems();
+  var chips = all.map(function (i) {
+    return '<button type="button" class="chip-item ' + (item && i.id === item.id ? 'active' : '') + '" data-action="select-item" data-id="' + i.id + '">' +
+      '<span class="status-dot ' + i.status + '"></span>' + esc(i.title) + '<span class="c">' + i.drafts.length + '</span></button>';
+  }).join('');
+  var createForm = state.creatingItem
+    ? '<form class="new-item vB-new" data-form="new-item">' +
+        '<input class="text-input" data-input="new-item-title" placeholder="事项标题…" value="' + esc(state.newItemTitle) + '" maxlength="200" aria-label="事项标题">' +
+        '<button class="btn primary small" type="submit">创建</button>' +
+        '<button class="btn ghost small" type="button" data-action="cancel-new-item">取消</button>' +
+      '</form>'
+    : '';
+  var ds = item ? sortedDrafts(item) : [];
+  var stream = item
+    ? detailHeadHTML(item) +
+      composerHTML('new', { saveAction: 'save-draft', saveLabel: '保存' }) +
+      (ds.length ? '<div class="feed">' + ds.map(feedEntryHTML).join('') + '</div>' : '<div class="empty-hint">还没有想法草稿。写下第一条想法吧。</div>')
+    : '';
+  return '<div class="vB" data-scroll="vB"><div class="vB-inner">' +
+    '<div class="chips">' + chips + '<button type="button" class="chip-item chip-add" data-action="new-chip">＋ 新事项</button></div>' +
+    createForm + stream +
+  '</div></div>';
+}
+
+function boardCardHTML(item) {
+  var ds = sortedDrafts(item);
+  var latest = ds[0];
+  return '<div class="icard" role="button" tabindex="0" data-action="open-drawer" data-id="' + item.id + '">' +
+    '<div class="t"><span class="status-dot ' + item.status + '"></span>' + esc(item.title) + '</div>' +
+    '<div class="m">' + itemMeta(item) + '</div>' +
+    (latest && latest.content.trim() ? '<div class="preview md">' + renderMarkdown(latest.content) + '</div>' : '') +
+    (latest && latest.images.length
+      ? '<div class="thumbs">' + latest.images.slice(0, 2).map(function (img) {
+          return '<span class="thumb"><img src="' + img.url + '" alt=""></span>';
+        }).join('') + '</div>'
+      : '') +
+  '</div>';
+}
+
+function drawerHTML(item) {
+  var ds = sortedDrafts(item);
+  return '<div class="drawer-backdrop" data-action="close-drawer">' +
+    '<aside class="drawer" data-scroll="drawer">' +
+      '<div class="drawer-top">' + detailHeadHTML(item, { closeBtn: true }) + '</div>' +
+      composerHTML('new', { saveAction: 'save-draft', saveLabel: '保存' }) +
+      (ds.length ? '<div class="drafts">' + ds.map(draftCardHTML).join('') + '</div>' : '<div class="empty-hint">还没有想法草稿。写下第一条想法吧。</div>') +
+    '</aside>' +
+  '</div>';
+}
+
+function renderVariantC() {
+  var open = sortedItems().filter(function (i) { return i.status === 'open'; });
+  var done = sortedItems().filter(function (i) { return i.status === 'done'; });
+  var item = state.openItemId ? state.items.find(function (i) { return i.id === state.openItemId; }) : null;
+  var createForm = state.creatingItem
+    ? '<form class="new-item vC-new" data-form="new-item">' +
+        '<input class="text-input" data-input="new-item-title" placeholder="事项标题…" value="' + esc(state.newItemTitle) + '" maxlength="200" aria-label="事项标题">' +
+        '<button class="btn primary small" type="submit">创建</button>' +
+        '<button class="btn ghost small" type="button" data-action="cancel-new-item">取消</button>' +
+      '</form>'
+    : '';
+  return '<div class="vC">' +
+    '<div class="vC-head"><div><h1>想法</h1><p>把当时冒出来的想法随手记在事项下</p></div>' +
+      '<button type="button" class="btn primary" data-action="new-chip">＋ 新建事项</button></div>' +
+    createForm +
+    '<div class="board" data-scroll="board">' +
+      '<section class="board-col"><h3>进行中 <span class="n">' + open.length + '</span></h3>' +
+        (open.length ? open.map(boardCardHTML).join('') : '<div class="empty-hint">没有进行中的事项</div>') + '</section>' +
+      '<section class="board-col done"><h3>已完成 <span class="n">' + done.length + '</span></h3>' +
+        (done.map(boardCardHTML).join('') || '<div class="empty-hint">没有已完成的事项</div>') + '</section>' +
+    '</div>' +
+    (item ? drawerHTML(item) : '') +
+  '</div>';
+}
+
+var VARIANTS = [
+  { key: 'A', name: '双栏工作台', render: renderVariantA },
+  { key: 'B', name: '单列专注流', render: renderVariantB },
+  { key: 'C', name: '看板 + 抽屉', render: renderVariantC }
+];
+function currentVariant() {
+  return VARIANTS.find(function (v) { return v.key === state.variant; }) || VARIANTS[0];
+}
+function normalizeVariant(raw) {
+  var k = String(raw || 'A').toUpperCase();
+  return VARIANTS.some(function (v) { return v.key === k; }) ? k : 'A';
+}
+
+function lightboxHTML() {
+  return state.lightbox ? '<div class="lightbox" data-action="close-lightbox"><img src="' + state.lightbox + '" alt="图片预览"></div>' : '';
+}
+
+/* ================= editor sync & syntax insertion ================= */
+function syncEditor(kind) {
+  var ta = document.querySelector('textarea[data-input="' + kind + '"]');
+  if (!ta) return;
+  var wrap = document.querySelector('[data-editor="' + kind + '"]');
+  var hl = wrap ? wrap.querySelector('.editor-hl') : null;
+  if (hl) hl.innerHTML = mdHighlight(ta.value) + '<br>';
+  ta.style.height = 'auto';
+  var max = Math.round(window.innerHeight * 0.5);
+  ta.style.height = Math.min(ta.scrollHeight, max) + 'px';
+  if (hl) hl.scrollTop = ta.scrollTop;
+}
+function applyText(kind, text, caret) {
+  var c = state.composers[kind];
+  if (!c) return;
+  c.text = text;
+  var ta = document.querySelector('textarea[data-input="' + kind + '"]');
+  if (!ta) return;
+  ta.value = text;
+  syncEditor(kind);
+  ta.focus();
+  var pos = Math.max(0, Math.min(caret, text.length));
+  ta.setSelectionRange(pos, pos);
+}
+function insertSyntax(kind, op) {
+  var c = state.composers[kind];
+  var ta = document.querySelector('textarea[data-input="' + kind + '"]');
+  if (!c || !ta) return;
+  var v = c.text;
+  var s = ta.selectionStart == null ? v.length : ta.selectionStart;
+  var e = ta.selectionEnd == null ? v.length : ta.selectionEnd;
+  var sel = v.slice(s, e);
+  function wrap(pre, post, placeholder) {
+    var inner = sel || placeholder;
+    var rep = pre + inner + post;
+    var caret = s + rep.length - (sel ? post.length : 0);
+    applyText(kind, v.slice(0, s) + rep + v.slice(e), caret);
+  }
+  function linePrefix(prefix) {
+    var lineStart = v.lastIndexOf('\n', s - 1) + 1;
+    applyText(kind, v.slice(0, lineStart) + prefix + v.slice(lineStart), s + prefix.length);
+  }
+  switch (op) {
+    case 'heading': linePrefix('## '); break;
+    case 'bold': wrap('**', '**', '加粗文字'); break;
+    case 'italic': wrap('*', '*', '斜体文字'); break;
+    case 'list': linePrefix('- '); break;
+    case 'todo': linePrefix('- [ ] '); break;
+    case 'code':
+      if (!sel || sel.indexOf('\n') >= 0) wrap('```\n', '\n```', '代码');
+      else wrap('`', '`', '代码');
+      break;
+    case 'quote': linePrefix('> '); break;
+    case 'link': wrap('[', '](https://)', '链接文字'); break;
+  }
+}
+
+/* ================= voice（模拟，交互同聊天） ================= */
+var voiceTicker = null;
+function voiceSampleText() { return '语音示例：下周先把想法页的视觉改版画出来，再定输入框的样式。'; }
+function handleVoice(kind) {
+  var c = state.composers[kind];
+  if (!c) return;
+  if (c.voice.state === 'idle') {
+    c.voice = { state: 'recording', seconds: 0 };
+    render();
+    if (voiceTicker) clearInterval(voiceTicker);
+    voiceTicker = setInterval(function () {
+      var cc = state.composers[kind];
+      if (!cc || cc.voice.state !== 'recording') { clearInterval(voiceTicker); return; }
+      cc.voice.seconds += 1;
+      var el = document.querySelector('[data-voice-time="' + kind + '"]');
+      if (el) el.textContent = fmtClock(cc.voice.seconds) + ' / 2:00';
+      if (cc.voice.seconds >= 120) { clearInterval(voiceTicker); stopVoice(kind); }
+    }, 1000);
+  } else if (c.voice.state === 'recording') {
+    stopVoice(kind);
+  }
+}
+function stopVoice(kind) {
+  if (voiceTicker) { clearInterval(voiceTicker); voiceTicker = null; }
+  var c = state.composers[kind];
+  if (!c || c.voice.state !== 'recording') return;
+  c.voice = { state: 'transcribing', seconds: c.voice.seconds };
+  render();
+  setTimeout(function () {
+    var cc = state.composers[kind];
+    if (!cc) return;
+    var add = voiceSampleText();
+    var base = cc.text;
+    cc.text = base ? (/[\s\n]$/.test(base) ? base + add : base + ' ' + add) : add;
+    cc.voice = { state: 'idle', seconds: 0 };
+    render({ focus: kind });
+  }, 1200);
+}
+
+/* ================= mutation actions ================= */
+function resetNewComposer() {
+  if (voiceTicker) { clearInterval(voiceTicker); voiceTicker = null; }
+  state.composers['new'] = freshComposer();
+}
+function composerTargetItem() {
+  if (state.variant === 'C' && state.openItemId) {
+    return state.items.find(function (i) { return i.id === state.openItemId; }) || null;
+  }
+  return currentItem();
+}
+function saveNewDraft() {
+  var item = composerTargetItem();
+  if (!item) return;
+  var c = state.composers['new'];
+  if (c.voice.state !== 'idle') return;
+  if (!c.text.trim() && !c.images.length) return;
+  item.drafts.unshift({
+    id: 'd' + Date.now().toString(36) + Math.floor(Math.random() * 90),
+    createdAt: new Date().toISOString(),
+    edited: false,
+    content: c.text,
+    images: c.images.slice()
+  });
+  resetNewComposer();
+  render({ focus: 'new' });
+}
+function startEdit(draftId) {
+  var hit = findDraft(draftId);
+  if (!hit) return;
+  if (voiceTicker) { clearInterval(voiceTicker); voiceTicker = null; }
+  state.editingId = draftId;
+  state.composers.edit = {
+    draftId: draftId,
+    text: hit.draft.content,
+    preview: false,
+    images: hit.draft.images.slice(),
+    voice: { state: 'idle', seconds: 0 }
+  };
+  render({ focus: 'edit' });
+}
+function saveEdit() {
+  if (!state.editingId) return;
+  var hit = findDraft(state.editingId);
+  var c = state.composers.edit;
+  if (!hit) return;
+  if (c.voice.state !== 'idle') return;
+  if (!c.text.trim() && !c.images.length) return;
+  hit.draft.content = c.text;
+  hit.draft.images = c.images.slice();
+  hit.draft.edited = true;
+  state.editingId = '';
+  state.composers.edit = freshComposer();
+  render();
+}
+function cancelEdit() {
+  if (voiceTicker) { clearInterval(voiceTicker); voiceTicker = null; }
+  state.editingId = '';
+  state.composers.edit = freshComposer();
+  render();
+}
+function deleteDraft(draftId) {
+  var hit = findDraft(draftId);
+  if (!hit) return;
+  if (!window.confirm('删除这条想法草稿？文字和图片都会删除（原型演示）。')) return;
+  hit.item.drafts = hit.item.drafts.filter(function (d) { return d.id !== draftId; });
+  if (state.editingId === draftId) { state.editingId = ''; state.composers.edit = freshComposer(); }
+  render();
+}
+
+/* ================= render ================= */
+var app = document.getElementById('app');
+var lastOpenItemId = null;
+
+function render(opts) {
+  opts = opts || {};
+  var scrolls = {};
+  document.querySelectorAll('[data-scroll]').forEach(function (el) { scrolls[el.dataset.scroll] = el.scrollTop; });
+  var drawerItemChanged = state.openItemId !== lastOpenItemId;
+  var variant = currentVariant();
+  app.innerHTML =
+    '<div class="app-shell">' + sidebarHTML() + '<main class="ideas-main">' + variant.render() + '</main></div>' +
+    lightboxHTML() +
+    '<div class="proto-switch"><span class="tag">原型</span>' +
+      '<button type="button" data-action="prev-variant" aria-label="上一个变体">‹</button>' +
+      '<span class="lab">' + variant.key + ' · ' + variant.name + '</span>' +
+      '<button type="button" data-action="next-variant" aria-label="下一个变体">›</button></div>';
+  document.querySelectorAll('[data-scroll]').forEach(function (el) {
+    if (el.dataset.scroll === 'drawer' && drawerItemChanged) return;
+    var top = scrolls[el.dataset.scroll];
+    if (top) el.scrollTop = top;
+  });
+  lastOpenItemId = state.openItemId;
+  document.querySelectorAll('textarea.editor-input').forEach(function (ta) { syncEditor(ta.dataset.input); });
+  if (opts.focus) {
+    var el = document.querySelector('[data-input="' + opts.focus + '"]');
+    if (el) {
+      el.focus();
+      if (el.tagName === 'TEXTAREA') { var n = el.value.length; el.setSelectionRange(n, n); }
+      else if (el.tagName === 'INPUT' && el.select) el.select();
+    }
+  }
+  document.title = '想法页改版 · ' + variant.key + ' ' + variant.name + '（原型）';
+}
+
+function cycleVariant(delta) {
+  var idx = VARIANTS.findIndex(function (v) { return v.key === state.variant; });
+  var next = VARIANTS[(idx + delta + VARIANTS.length) % VARIANTS.length];
+  state.variant = next.key;
+  try { history.replaceState(null, '', '?variant=' + next.key); } catch (e) {}
+  render();
+}
+
+/* ================= events ================= */
+document.addEventListener('click', function (e) {
+  if (e.target.closest('input, textarea, select')) return;
+  var el = e.target.closest('[data-action]');
+  if (!el) return;
+  var action = el.dataset.action;
+  if (action === 'close-drawer' && el.classList.contains('drawer-backdrop') && e.target.closest('.drawer')) return;
+
+  switch (action) {
+    case 'prev-variant': cycleVariant(-1); break;
+    case 'next-variant': cycleVariant(1); break;
+    case 'select-item': {
+      if (state.renamingId) { state.renamingId = ''; state.renameText = ''; }
+      state.openItemId = null;
+      state.editingId = '';
+      state.composers.edit = freshComposer();
+      resetNewComposer();
+      state.selectedId = el.dataset.id;
+      render();
+      break;
+    }
+    case 'start-rename': {
+      var it = state.items.find(function (i) { return i.id === el.dataset.id; });
+      if (!it) break;
+      state.renamingId = it.id;
+      state.renameText = it.title;
+      render({ focus: 'rename' });
+      break;
+    }
+    case 'toggle-status': {
+      var it2 = state.items.find(function (i) { return i.id === el.dataset.id; });
+      if (!it2) break;
+      it2.status = it2.status === 'done' ? 'open' : 'done';
+      render();
+      break;
+    }
+    case 'delete-item': {
+      var it3 = state.items.find(function (i) { return i.id === el.dataset.id; });
+      if (!it3) break;
+      if (!window.confirm('删除事项「' + it3.title + '」？它的 ' + it3.drafts.length + ' 条想法草稿和图片都会删除（原型演示）。')) break;
+      state.items = state.items.filter(function (i) { return i.id !== it3.id; });
+      if (state.selectedId === it3.id) { var first = sortedItems()[0]; state.selectedId = first ? first.id : ''; }
+      if (state.openItemId === it3.id) state.openItemId = null;
+      resetNewComposer();
+      render();
+      break;
+    }
+    case 'md': insertSyntax(el.dataset.composer, el.dataset.md); break;
+    case 'toggle-preview': {
+      var kind = el.dataset.composer;
+      var c = state.composers[kind];
+      if (!c) break;
+      c.preview = !c.preview;
+      render({ focus: c.preview ? null : kind });
+      break;
+    }
+    case 'voice': handleVoice(el.dataset.composer); break;
+    case 'save-draft': saveNewDraft(); break;
+    case 'save-edit': saveEdit(); break;
+    case 'cancel-edit': cancelEdit(); break;
+    case 'edit-draft': startEdit(el.dataset.id); break;
+    case 'delete-draft': deleteDraft(el.dataset.id); break;
+    case 'remove-chip': {
+      var ck = state.composers[el.dataset.composer];
+      if (!ck) break;
+      ck.images.splice(+el.dataset.index, 1);
+      render();
+      break;
+    }
+    case 'lightbox': state.lightbox = el.dataset.src; render(); break;
+    case 'close-lightbox': state.lightbox = null; render(); break;
+    case 'open-drawer': {
+      state.openItemId = el.dataset.id;
+      state.editingId = '';
+      state.composers.edit = freshComposer();
+      state.renamingId = '';
+      resetNewComposer();
+      render();
+      break;
+    }
+    case 'close-drawer':
+      state.openItemId = null;
+      state.editingId = '';
+      state.composers.edit = freshComposer();
+      render();
+      break;
+    case 'new-chip':
+      state.creatingItem = true;
+      render({ focus: 'new-item-title' });
+      break;
+    case 'cancel-new-item':
+      state.creatingItem = false;
+      state.newItemTitle = '';
+      render();
+      break;
+    case 'copy-code': {
+      var block = el.closest('.code-block');
+      var codeEl = block ? block.querySelector('pre code') : null;
+      if (codeEl && navigator.clipboard) {
+        navigator.clipboard.writeText(codeEl.textContent || '').then(function () {
+          el.textContent = '已复制';
+          setTimeout(function () { if (el.isConnected) el.textContent = '复制'; }, 1200);
+        }, function () {});
+      }
+      break;
+    }
+  }
+});
+
+document.addEventListener('submit', function (e) {
+  var form = e.target.closest('form');
+  if (!form) return;
+  if (form.dataset.form === 'new-item') {
+    e.preventDefault();
+    var title = state.newItemTitle.trim();
+    if (!title) {
+      var inp = document.querySelector('[data-input="new-item-title"]');
+      if (inp) inp.focus();
+      return;
+    }
+    var item = {
+      id: 'i' + Date.now().toString(36) + Math.floor(Math.random() * 90),
+      title: title, status: 'open', createdAt: new Date().toISOString(), drafts: []
+    };
+    state.items.push(item);
+    state.selectedId = item.id;
+    state.newItemTitle = '';
+    state.creatingItem = false;
+    resetNewComposer();
+    render();
+  } else if (form.dataset.form === 'rename-item') {
+    e.preventDefault();
+    var target = state.items.find(function (i) { return i.id === form.dataset.id; });
+    var nt = state.renameText.trim();
+    if (target && nt) target.title = nt;
+    state.renamingId = '';
+    state.renameText = '';
+    render();
+  }
+});
+
+document.addEventListener('input', function (e) {
+  var el = e.target;
+  if (el.matches('textarea[data-input="new"], textarea[data-input="edit"]')) {
+    var kind = el.dataset.input;
+    if (state.composers[kind]) state.composers[kind].text = el.value;
+    syncEditor(kind);
+  } else if (el.matches('[data-input="new-item-title"]')) {
+    state.newItemTitle = el.value;
+  } else if (el.matches('[data-input="rename"]')) {
+    state.renameText = el.value;
+  }
+});
+
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape') {
+    if (state.lightbox) { state.lightbox = null; render(); return; }
+    if (state.renamingId) { state.renamingId = ''; state.renameText = ''; render(); return; }
+    if (state.creatingItem) { state.creatingItem = false; state.newItemTitle = ''; render(); return; }
+    if (state.openItemId && !state.editingId) { state.openItemId = null; render(); return; }
+  }
+  var isTyping = e.target.matches && e.target.matches('input, textarea, select, [contenteditable]');
+  if (!isTyping && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    e.preventDefault();
+    cycleVariant(e.key === 'ArrowRight' ? 1 : -1);
+    return;
+  }
+  if (e.target.matches && e.target.matches('[data-input="rename"]')) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      var f = e.target.closest('form');
+      if (f) f.requestSubmit();
+    }
+    return;
+  }
+  if (e.target.matches && e.target.matches('textarea[data-input="new"], textarea[data-input="edit"]') && (e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    e.preventDefault();
+    if (e.target.dataset.input === 'new') saveNewDraft();
+    else saveEdit();
+  }
+});
+
+document.addEventListener('scroll', function (e) {
+  var el = e.target;
+  if (el && el.matches && el.matches('textarea.editor-input')) {
+    var wrap = el.closest('.editor');
+    var hl = wrap ? wrap.querySelector('.editor-hl') : null;
+    if (hl) hl.scrollTop = el.scrollTop;
+  }
+}, true);
+
+document.addEventListener('change', function (e) {
+  var el = e.target;
+  if (el.matches && el.matches('input[data-file]')) {
+    var kind = el.dataset.file;
+    var c = state.composers[kind];
+    if (!c) return;
+    var files = el.files || [];
+    for (var i = 0; i < files.length; i++) {
+      c.images.push({ url: URL.createObjectURL(files[i]), name: files[i].name });
+    }
+    render();
+  }
+});
+
+/* ================= boot ================= */
+state.variant = normalizeVariant(new URLSearchParams(location.search).get('variant'));
+render();
+</script>
+</body>
+</html>
